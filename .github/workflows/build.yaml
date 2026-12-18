@@ -1,0 +1,274 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: macOS (universal Apple silicon + x86_64 binary)
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    name: Setup
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.setup.outputs.macos }}
+      version: ${{ steps.setup.outputs.version }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Resolve flags and version
+        id: setup
+        env:
+          IN_MACOS: ${{ inputs.macos }}
+        run: |
+          macos="$IN_MACOS"
+
+          # The release tag is the first "# pearl X.Y.Z - YYYY.MM.DD.:" heading of changelog.md.
+          version=$(sed -nE 's/^# pearl ([^ :]+)( - [0-9]{4}\.[0-9]{2}\.[0-9]{2}\.)?:$/\1/p' changelog.md | head -n 1)
+          if [ -z "$version" ]; then
+            echo "::error::Could not read the version (# pearl X:) from changelog.md"
+            exit 1
+          fi
+
+          crate_version=$(cargo metadata --no-deps --format-version 1 | python3 -c "import json, sys; print(json.load(sys.stdin)['packages'][0]['version'])")
+          echo "changelog.md: $version, Cargo.toml: $crate_version"
+          if [ "$version" != "$crate_version" ]; then
+            echo "::error::Cargo.toml version ($crate_version) doesn't match changelog.md ($version)"
+            exit 1
+          fi
+
+          echo "macos=$macos, version=$version"
+          {
+            echo "macos=$macos"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+      # one failed job cancels the whole run (GitHub keeps the others running otherwise)
+      - name: Cancel the run
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    needs: setup
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Build
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Collect binaries
+        run: |
+          mkdir out
+          mv target/x86_64-unknown-linux-musl/release/pearl out/pearl
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bin-linux
+          path: out/*
+          if-no-files-found: error
+          retention-days: 1
+
+      # one failed job cancels the whole run (GitHub keeps the others running otherwise)
+      - name: Cancel the run
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    needs: setup
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Collect binaries
+        shell: bash
+        run: |
+          mkdir out
+          mv target/release/pearl.exe out/pearl.exe
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bin-windows
+          path: out/*
+          if-no-files-found: error
+          retention-days: 1
+
+      # one failed job cancels the whole run (GitHub keeps the others running otherwise)
+      - name: Cancel the run
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    needs: setup
+    if: needs.setup.outputs.macos == 'true'
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: Create universal binary
+        run: |
+          mkdir out
+          lipo -create -output out/pearl-macos \
+            target/aarch64-apple-darwin/release/pearl \
+            target/x86_64-apple-darwin/release/pearl
+          lipo -info out/pearl-macos
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bin-macos
+          path: out/*
+          if-no-files-found: error
+          retention-days: 1
+
+      # one failed job cancels the whole run (GitHub keeps the others running otherwise)
+      - name: Cancel the run
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    needs: [setup, linux, windows, macos]
+    # Every build job must have ended exactly as this run expects: success when
+    # it was supposed to run, skipped when it was not. A job that never gets a
+    # runner may not show up as 'cancelled' to `needs`, so a "no failure or
+    # cancelled" test is not enough; the first step re-checks the real
+    # conclusions through the API as a second layer.
+    if: >-
+      ${{ !cancelled() && needs.setup.result == 'success'
+      && needs.linux.result == 'success'
+      && needs.windows.result == 'success'
+      && needs.macos.result == (needs.setup.outputs.macos == 'true' && 'success' || 'skipped') }}
+
+    steps:
+      - name: Check that every build job succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MACOS: ${{ needs.setup.outputs.macos }}
+        run: |
+          expected=("Linux" "Windows")
+          [ "$MACOS" = true ] && expected+=("macOS")
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate \
+            --jq '.jobs[] | {name, status, conclusion}' | jq -s .)
+          failed=0
+          for name in "${expected[@]}"; do
+            conclusion=$(jq -r --arg n "$name" '[.[] | select(.name == $n)][0].conclusion // "missing"' <<< "$jobs")
+            if [ "$conclusion" != success ]; then
+              status=$(jq -r --arg n "$name" '[.[] | select(.name == $n)][0].status // "missing"' <<< "$jobs")
+              echo "::error::$name did not succeed (${conclusion}, ${status}): nothing is released"
+              failed=1
+            fi
+          done
+          [ "$failed" = 0 ] || exit 1
+          echo "All build jobs succeeded: ${expected[*]}"
+
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: dist
+          merge-multiple: true
+
+      - name: List built files
+        run: ls -l dist
+
+      # The release notes are the bullets of the changelog section of this version.
+      - name: Extract the release notes
+        env:
+          TAG: ${{ needs.setup.outputs.version }}
+        run: |
+          awk -v tag="$TAG" '
+            /^# / { if (found) exit; if ($0 ~ "^# pearl " tag "( - [0-9]{4}\\.[0-9]{2}\\.[0-9]{2}\\.)?:$") { found = 1 } next }
+            found { print }
+          ' changelog.md | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::No release notes found for $TAG in changelog.md"
+            exit 1
+          fi
+          cat notes.md
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.setup.outputs.version }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          if gh release view "$TAG" --repo "$repo" > /dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$repo" --title "$TAG" --notes-file notes.md
+            echo "Updated release $TAG"
+          else
+            gh release create "$TAG" --repo "$repo" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+            echo "Created release $TAG"
+          fi
+          gh release upload "$TAG" dist/* --repo "$repo" --clobber
+
+      - name: Delete build artifacts of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          for id in $(gh api --paginate "repos/$repo/actions/runs/$GITHUB_RUN_ID/artifacts" -q '.artifacts[].id'); do
+            gh api -X DELETE "repos/$repo/actions/artifacts/$id"
+            echo "Deleted artifact $id"
+          done

@@ -1,0 +1,354 @@
+#!/bin/sh
+# pearl installer for Linux (x86-64) and macOS.
+#
+#   curl -fsSL https://raw.githubusercontent.com/pcrlnd/pearl/main/install/install | sh
+#
+# Downloads the latest GitHub release and verifies its SHA-256. While it works
+# it shows "Installing pearl X..." with cycling dots (only on a terminal;
+# otherwise the line is printed once).
+#
+# Installs to $HOME/.local/share/pearl/pearl (override the folder with
+# PEARL_INSTALL_DIR). An existing install is replaced (update). pearl reads its
+# config.toml from the folder of the binary, so the installer only ever writes
+# the pearl binary there: config.toml and any other file in the folder are never
+# touched.
+#
+# If the folder is not on PATH, a marked block is added to the startup file of
+# your shell (zsh: .zshrc, bash: .bashrc / .bash_profile on macOS, fish:
+# conf.d/pearl.fish, otherwise .profile); an existing pearl block is replaced.
+
+set -eu
+
+REPO="pcrlnd/pearl"
+API="https://api.github.com/repos/$REPO/releases/latest"
+
+# Colors follow pearl itself: none when NO_COLOR is set or the stream is not a
+# terminal. Palette: bold cyan = pearl/commands, bold yellow = file names and
+# paths, green = success, grey (color 240) = details, white on red = ERROR.
+ESC=$(printf '\033')
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    C_0="$ESC[0m"; C_BC="$ESC[1;36m"; C_BY="$ESC[1;33m"
+    C_G="$ESC[32m"; C_D="$ESC[38;5;240m"
+else
+    C_0=''; C_BC=''; C_BY=''; C_G=''; C_D=''
+fi
+if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
+    E_0="$ESC[0m"; E_BY="$ESC[1;33m"; E_ERR="$ESC[38;5;231;41m"
+else
+    E_0=''; E_BY=''; E_ERR=''
+fi
+
+SPIN_OPEN=0
+SPIN_N=3
+BG_PID=''
+TMP=''
+TAG=''
+FETCHER=''
+HASHER=''
+
+say() { printf '%s\n' "$*"; }
+die() {
+    # end an open "Installing ..." dots line first, so ERROR: starts on its own line
+    if [ "$SPIN_OPEN" = 1 ]; then printf '\n'; SPIN_OPEN=0; fi
+    printf '%sERROR:%s %s\n' "$E_ERR" "$E_0" "$*" >&2
+    exit 1
+}
+
+# "Installing pearl X..." line with cycling dots; animated only when stdout is a
+# terminal (rewritten with a carriage return), otherwise printed once.
+spin_draw() {
+    case "$1" in
+        1) d='.  ' ;;
+        2) d='.. ' ;;
+        *) d='...' ;;
+    esac
+    printf '\rInstalling %spearl %s%s%s' "$C_BC" "$TAG" "$C_0" "$d"
+}
+
+spin_start() {
+    if [ -t 1 ]; then
+        SPIN_OPEN=1
+        SPIN_N=1
+        spin_draw 1
+    else
+        printf 'Installing %spearl %s%s...\n' "$C_BC" "$TAG" "$C_0"
+    fi
+}
+
+spin_tick() {
+    [ "$SPIN_OPEN" = 1 ] || return 0
+    SPIN_N=$(( SPIN_N % 3 + 1 ))
+    spin_draw "$SPIN_N"
+}
+
+spin_end() {
+    [ "$SPIN_OPEN" = 1 ] || return 0
+    spin_draw 3
+    printf '\n'
+    SPIN_OPEN=0
+}
+
+# fetch URL FILE
+fetch() {
+    if [ "$FETCHER" = curl ]; then
+        curl -fsSL -o "$2" "$1"
+    else
+        wget -q -O "$2" "$1"
+    fi
+}
+
+sha256_of() {
+    if [ "$HASHER" = sha256sum ]; then
+        sha256sum "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+
+cleanup() {
+    [ -z "$BG_PID" ] || kill "$BG_PID" 2>/dev/null || true
+    [ -z "$TMP" ] || rm -rf "$TMP"
+}
+
+# fetch_spin URL FILE: like fetch, but with the dots moving while it runs
+fetch_spin() {
+    if [ "$SPIN_OPEN" = 0 ]; then
+        fetch "$1" "$2"
+        return
+    fi
+    fetch "$1" "$2" &
+    BG_PID=$!
+    while kill -0 "$BG_PID" 2>/dev/null; do
+        sleep 0.3 2>/dev/null || sleep 1
+        spin_tick
+    done
+    if wait "$BG_PID"; then rc=0; else rc=$?; fi
+    BG_PID=''
+    return "$rc"
+}
+
+# asset_info NAME -> "URL SHA256"
+asset_info() {
+    awk -v n="$1" '
+        /"digest":/ { d = $0; sub(/.*"digest": *"sha256:/, "", d); sub(/".*/, "", d) }
+        /"browser_download_url":/ {
+            u = $0; sub(/.*"browser_download_url": *"/, "", u); sub(/".*/, "", u)
+            if (length(u) > length(n) && substr(u, length(u) - length(n)) == "/" n) { print u, d; exit }
+            d = ""
+        }' "$TMP/release.txt"
+}
+
+# quote a string for a POSIX shell: 'a'\''b'
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+MARK_BEGIN='# >>> pearl >>>'
+MARK_END='# <<< pearl <<<'
+
+
+# succeeds if file $1 has a line (first non-blank character not '#') that names
+# the folder $DIR, written as is or with $HOME/, ${HOME}/ or ~/ for the home
+# folder. Fixed-string matching; the folder must not be just the start of a
+# longer name (/x/pearl-old, /x/pearl/bin) -- a trailing '/' alone is fine.
+path_in_file() {
+    [ -f "$1" ] || return 1
+    pf_rel=''
+    case "$DIR" in "$HOME"/*) pf_rel=${DIR#"$HOME"/} ;; esac
+    PEARL_DIR="$DIR" PEARL_REL="$pf_rel" awk '
+        function namech(c) { return c != "" && index("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.", c) > 0 }
+        function has(line, d,   n, p, off, rest, c, c2) {
+            n = length(d); off = 0; rest = line
+            while ((p = index(rest, d)) > 0) {
+                c = substr(line, off + p + n, 1)
+                c2 = substr(line, off + p + n + 1, 1)
+                if (!namech(c) && (c != "/" || (c2 != "/" && !namech(c2)))) return 1
+                off += p; rest = substr(line, off + 1)
+            }
+            return 0
+        }
+        BEGIN { d = ENVIRON["PEARL_DIR"]; r = ENVIRON["PEARL_REL"] }
+        { l = $0; sub(/^[ \t]+/, "", l) }
+        l == "" || substr(l, 1, 1) == "#" { next }
+        has(l, d) || (r != "" && (has(l, "$HOME/" r) || has(l, "${HOME}/" r) || has(l, "~/" r))) { found = 1; exit }
+        END { exit found ? 0 : 1 }' "$1" 2>/dev/null
+}
+
+# succeeds if any of the given files names the folder (see path_in_file)
+path_in_files() {
+    for pf_f in "$@"; do
+        if path_in_file "$pf_f"; then return 0; fi
+    done
+    return 1
+}
+
+# succeeds if $DIR is already set up for new shells: named in a startup file
+# the shell reads
+path_is_permanent() {
+    case "$shname" in
+        zsh)
+            path_in_files "$rc" "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.zlogin" && return 0
+            pp_zd=${ZDOTDIR:-}
+            if [ -n "$pp_zd" ] && [ "$pp_zd" != "$HOME" ]; then
+                path_in_files "$pp_zd/.zshenv" "$pp_zd/.zprofile" "$pp_zd/.zlogin" "$pp_zd/.zshrc" && return 0
+            fi ;;
+        bash)
+            path_in_files "$rc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "$HOME"/.bashrc.d/* && return 0 ;;
+        fish)
+            path_in_files "$rc" "$HOME/.config/fish/config.fish" "$HOME"/.config/fish/conf.d/*.fish && return 0 ;;
+        *)
+            path_in_files "$rc" && return 0 ;;
+    esac
+    return 1
+}
+
+add_to_path() {
+    shname=$(basename "${SHELL:-sh}")
+    rc_fish=0
+    case "$shname" in
+        zsh)  rc="$HOME/.zshrc" ;;
+        bash) if [ "$PLATFORM" = macos ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
+        fish) rc="$HOME/.config/fish/conf.d/pearl.fish"; rc_fish=1 ;;
+        *)    rc="$HOME/.profile" ;;
+    esac
+    on_path=0
+    case ":$PATH:" in
+        *":$DIR:"*)
+            on_path=1
+            # the running session has it, but that may be left over from a
+            # startup file entry that is gone: only trust a permanent setup
+            if path_is_permanent; then
+                PATH_NOTE="$C_BY$DIR$C_0 is already on ${C_BY}PATH$C_0."
+                return 0
+            fi ;;
+    esac
+    qdir=$(sq "$DIR")
+    if [ -f "$rc" ] && grep -qF "$MARK_BEGIN" "$rc"; then
+        # drop the old block (any folder) so exactly one block remains
+        awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+            $0 == b { skip = 1; pend = 0; next }
+            skip { if ($0 == e) skip = 0; next }
+            $0 == "" { if (pend) print ""; pend = 1; next }
+            { if (pend) print ""; pend = 0; print }
+            END { if (pend) print "" }' "$rc" >"$TMP/rc.new" || die "cannot update $rc"
+        cat "$TMP/rc.new" >"$rc"
+    fi
+    mkdir -p "$(dirname "$rc")"
+    {
+        printf '\n%s\n' "$MARK_BEGIN"
+        if [ "$rc_fish" = 1 ]; then
+            printf 'contains -- %s $PATH; or set -gx PATH %s $PATH\n' "$qdir" "$qdir"
+        else
+            printf 'case ":$PATH:" in *":"%s":"*) ;; *) export PATH=%s:"$PATH" ;; esac\n' "$qdir" "$qdir"
+        fi
+        printf '%s\n' "$MARK_END"
+    } >>"$rc"
+    PATH_NOTE="Added $C_BY$DIR$C_0 to ${C_BY}PATH$C_0 in $C_BY$rc$C_0."
+    if [ "$on_path" = 0 ]; then
+        PATH_NOTE="$PATH_NOTE Open a new terminal (or run ${C_BC}exec \$SHELL$C_0) to use it."
+    fi
+}
+
+main() {
+    [ -n "${HOME:-}" ] || die "HOME is not set"
+
+    # ---- platform ----------------------------------------------------------
+    OS=$(uname -s)
+    ARCH=$(uname -m)
+    case "$OS" in
+        Linux)
+            case "$ARCH" in
+                x86_64|amd64) ;;
+                *) die "unsupported architecture '$ARCH': the Linux build is x86-64 only" ;;
+            esac
+            PLATFORM=linux
+            ASSET=pearl
+            ;;
+        Darwin)
+            case "$ARCH" in
+                arm64|aarch64|x86_64|amd64) ;;
+                *) die "unsupported architecture '$ARCH' (supported on macOS: arm64, x86-64)" ;;
+            esac
+            PLATFORM=macos
+            ASSET=pearl-macos
+            ;;
+        *) die "unsupported system '$OS' (this script supports Linux and macOS; on Windows use install.ps1)" ;;
+    esac
+    DIR="${PEARL_INSTALL_DIR:-$HOME/.local/share/pearl}"
+
+    # ---- tools -------------------------------------------------------------
+    if command -v curl >/dev/null 2>&1; then
+        FETCHER=curl
+    elif command -v wget >/dev/null 2>&1; then
+        FETCHER=wget
+    else
+        die "neither curl nor wget found; install one of them and run again"
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        HASHER=sha256sum
+    elif command -v shasum >/dev/null 2>&1; then
+        HASHER=shasum
+    else
+        die "neither sha256sum nor shasum found; cannot verify the download"
+    fi
+
+    TMP=$(mktemp -d 2>/dev/null || mktemp -d -t pearl) || die "cannot create a temp folder"
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+
+    UPDATING=0
+    [ ! -e "$DIR/pearl" ] || UPDATING=1
+
+    # ---- release info ------------------------------------------------------
+    fetch "$API" "$TMP/release.json" || die "could not fetch $API (no release yet, or rate limited?)"
+    # one field per line, so the parsing below does not depend on the formatting
+    tr ',' '\n' <"$TMP/release.json" >"$TMP/release.txt"
+    TAG=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$TMP/release.txt" | head -n 1)
+    [ -n "$TAG" ] || die "could not read the release version from the GitHub API (rate limited? try again later)"
+
+    if [ "$UPDATING" = 1 ]; then
+        say "pearl is already installed in $C_BY$DIR$C_0, updating."
+    fi
+    spin_start
+
+    # ---- download and verify ----------------------------------------------
+    info=$(asset_info "$ASSET")
+    [ -n "$info" ] || die "release $TAG has no asset named '$E_BY$ASSET$E_0'"
+    url=${info% *}
+    want=${info##* }
+    [ -n "$want" ] && [ "$want" != "$url" ] || die "release $TAG lists no SHA-256 digest for '$ASSET'"
+    fetch_spin "$url" "$TMP/$ASSET" || die "download failed: $url"
+    got=$(sha256_of "$TMP/$ASSET")
+    if [ "$got" != "$want" ]; then
+        die "SHA-256 mismatch for $E_BY$ASSET$E_0 (expected $want, got $got); nothing was installed"
+    fi
+    spin_tick
+
+    # ---- install -----------------------------------------------------------
+    mkdir -p "$DIR" || die "cannot create $DIR"
+    # copy next to the target, then rename: atomic, works while pearl is running
+    cp "$TMP/$ASSET" "$DIR/pearl.new" || die "cannot write to $DIR"
+    chmod 755 "$DIR/pearl.new"
+    mv -f "$DIR/pearl.new" "$DIR/pearl" || die "cannot write $DIR/pearl"
+
+    # ---- PATH --------------------------------------------------------------
+    PATH_NOTE=''
+    add_to_path
+    spin_end
+
+    # ---- summary -----------------------------------------------------------
+    say ""
+    if [ "$UPDATING" = 1 ]; then
+        printf '%sUpdated:%s\n' "$C_G" "$C_0"
+    else
+        printf '%sInstalled:%s\n' "$C_G" "$C_0"
+    fi
+    printf '  %sFile:     %s%s%s%s\n' "$C_D" "$C_0" "$C_BY" "$DIR/pearl" "$C_0"
+    printf '  %sPATH:     %s%s\n' "$C_D" "$C_0" "$PATH_NOTE"
+    if VER=$("$DIR/pearl" -v 2>/dev/null); then
+        printf '  %sVersion:  %s%s%s%s\n' "$C_D" "$C_0" "$C_BC" "$VER" "$C_0"
+    fi
+    say ""
+    say "run ${C_BC}pearl -h$C_0 to get started"
+}
+
+main "$@"

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<polygon points="161.4,25.3 215.4,64.5 156.5,80.6 131.5,62.4" fill="#e4d2fc" stroke="#e4d2fc" stroke-width="1"/>
+<polygon points="215.4,64.5 236.0,128.0 166.0,110.0 156.5,80.6" fill="#bde1fa" stroke="#bde1fa" stroke-width="1"/>
+<polygon points="236.0,128.0 215.4,191.5 156.5,139.4 166.0,110.0" fill="#a0d2f8" stroke="#a0d2f8" stroke-width="1"/>
+<polygon points="215.4,191.5 161.4,230.7 131.5,157.6 156.5,139.4" fill="#99b7f9" stroke="#99b7f9" stroke-width="1"/>
+<polygon points="161.4,230.7 94.6,230.7 100.5,157.6 131.5,157.6" fill="#a8eef8" stroke="#a8eef8" stroke-width="1"/>
+<polygon points="94.6,230.7 40.6,191.5 75.5,139.4 100.5,157.6" fill="#d3d4fd" stroke="#d3d4fd" stroke-width="1"/>
+<polygon points="40.6,191.5 20.0,128.0 66.0,110.0 75.5,139.4" fill="#f1daf8" stroke="#f1daf8" stroke-width="1"/>
+<polygon points="20.0,128.0 40.6,64.5 75.5,80.6 66.0,110.0" fill="#ffedf8" stroke="#ffedf8" stroke-width="1"/>
+<polygon points="40.6,64.5 94.6,25.3 100.5,62.4 75.5,80.6" fill="#fff9fc" stroke="#fff9fc" stroke-width="1"/>
+<polygon points="94.6,25.3 161.4,25.3 131.5,62.4 100.5,62.4" fill="#ffe2f4" stroke="#ffe2f4" stroke-width="1"/>
+<polygon points="131.5,62.4 156.5,80.6 166.0,110.0 156.5,139.4 131.5,157.6 100.5,157.6 75.5,139.4 66.0,110.0 75.5,80.6 100.5,62.4" fill="#fff" fill-opacity=".0"/>
+<polygon points="116,110 131.5,62.4 156.5,80.6" fill="#d0d5fd" stroke="#d0d5fd" stroke-width="1"/>
+<polygon points="116,110 156.5,80.6 166.0,110.0" fill="#a7eaf8" stroke="#a7eaf8" stroke-width="1"/>
+<polygon points="116,110 166.0,110.0 156.5,139.4" fill="#98b4f9" stroke="#98b4f9" stroke-width="1"/>
+<polygon points="116,110 156.5,139.4 131.5,157.6" fill="#a1d5f8" stroke="#a1d5f8" stroke-width="1"/>
+<polygon points="116,110 131.5,157.6 100.5,157.6" fill="#c0dffb" stroke="#c0dffb" stroke-width="1"/>
+<polygon points="116,110 100.5,157.6 75.5,139.4" fill="#e6d2fc" stroke="#e6d2fc" stroke-width="1"/>
+<polygon points="116,110 75.5,139.4 66.0,110.0" fill="#ffe3f4" stroke="#ffe3f4" stroke-width="1"/>
+<polygon points="116,110 66.0,110.0 75.5,80.6" fill="#fffafd" stroke="#fffafd" stroke-width="1"/>
+<polygon points="116,110 75.5,80.6 100.5,62.4" fill="#ffecf7" stroke="#ffecf7" stroke-width="1"/>
+<polygon points="116,110 100.5,62.4 131.5,62.4" fill="#f0d9f8" stroke="#f0d9f8" stroke-width="1"/>
+</svg>
