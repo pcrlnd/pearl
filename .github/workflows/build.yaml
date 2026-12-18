@@ -10,7 +10,8 @@ on:
         default: true
 
 permissions:
-  contents: write
+  actions: write # cancel the run, delete its artifacts
+  contents: write # create the release
 
 jobs:
   setup:

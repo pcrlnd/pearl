@@ -11,13 +11,13 @@ Usage: `pearl COMMAND [ARGS]`, `pearl COMMAND -h` lists a command's options.
 Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/pcrlnd/pearl/main/install/install | sh
+curl -fsSL https://pcro.land/pearl | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/pcrlnd/pearl/main/install/install.ps1 | iex
+irm https://pcro.land/pearl.ps1 | iex
 ```
 
 The binary goes to `~/.local/share/pearl/pearl` on Linux and macOS (the installer adds that folder to PATH in the shell's startup file) and to `%LOCALAPPDATA%\Programs\pearl\pearl.exe` on Windows (added to the user PATH).
