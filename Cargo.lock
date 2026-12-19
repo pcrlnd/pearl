@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "pearl"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "cab",
@@ -661,6 +661,7 @@ dependencies = [
  "crc32fast",
  "ctrlc",
  "encoding_rs",
+ "flate2",
  "glob",
  "image",
  "lzma-rust2",

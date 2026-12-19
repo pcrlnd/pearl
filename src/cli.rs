@@ -327,17 +327,8 @@ fn arg_row(a: &Arg) -> String {
     row(&m(&name), name.chars().count(), &desc)
 }
 
-fn usage_text(spec: &Spec) -> String {
-    format!("[bold cyan]pearl {}[/bold cyan]\n\n{}", spec.name, usage_line(spec))
-}
-
 fn help_text(spec: &Spec, cfg: Option<&config::Defaults>) -> String {
-    let mut out = format!(
-        "[bold cyan]pearl {}[/bold cyan]\n\n{}\n\n{}",
-        spec.name,
-        escape(spec.about),
-        usage_line(spec)
-    );
+    let mut out = format!("{}\n\n{}", escape(spec.about), usage_line(spec));
     if !spec.args.is_empty() {
         out.push_str("\n\n[yellow]ARGUMENTS[/yellow]:\n");
         out.push_str(&spec.args.iter().map(arg_row).collect::<Vec<_>>().join("\n"));
@@ -396,7 +387,7 @@ fn with_source(msg: &str) -> String {
 /// Prints the USAGE block of the command and `pearl NAME: error: <msg>` to
 /// stderr, then exits with 2. `msg` is markup: escape user text in it.
 pub fn usage_error(spec: &Spec, msg: &str) -> ! {
-    reprintln!("{}", wrapped(&usage_text(spec)));
+    reprintln!("{}", wrapped(&usage_line(spec)));
     reprintln!(
         "[not bold white]pearl {}: error: {}[/not bold white]",
         spec.name,

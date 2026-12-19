@@ -1,3 +1,19 @@
+# pearl 0.3.0 - 2026.12.19.:
+- new `dvdtomkv`, ported from the `dvdtomkv` [encoding-hun snippet](https://github.com/encoding-hun/snippets): remuxes the titles of DVDs (ISO files or folders) to MKV with only mkvmerge, makemkv is no longer needed; pearl reads the DVD structure itself: chapters, languages, subtitles; `-m, --mode auto|series|movie` (new default `auto`: skips the titles that only repeat others, like a play all title), `-t, --title`, `-ml, --min-length` (default 120 seconds, like makemkv), `-l, --list`, `-o, --output DIR`, `-f, --force`; encrypted discs are not supported
+- new `dvmerge`, ported from the `dvmerge` [encoding-hun snippet](https://github.com/encoding-hun/snippets): puts the Dolby Vision metadata of one file into the HDR10 video of another, everything else comes from the DV file; `-c, --crop` for a cropped HDR video; no mediainfo, jq or mkvextract needed; keeps the mastering metadata and the frame rate of the HDR video, checks the resolutions, has a default output name
+- new `dvcrop`, ported from the `dvcrop` [encoding-hun snippet](https://github.com/encoding-hun/snippets): sets the letterbox offsets in the Dolby Vision metadata of a cropped video to 0 (the snippet didn't work)
+- new `chapterextract`, ported from the `chapterextract` [encoding-hun snippet](https://github.com/encoding-hun/snippets): writes the chapters of MPLS playlists and videos to `<name>.txt` in the simple format, into the current directory (was next to the input), the stream files of the playlist are not needed; `-o, --output DIR`
+- `tooldownloader`:
+  - every tool goes to its own subfolder of `tools` (`tools/ffmpeg`, `tools/sox`, `tools/qaac`), tools that are already in `tools` are moved there, not downloaded again
+  - new `-p, --path`: also adds the folders of the tools to PATH
+  - new `-b, --ffmpeg-build stable|nightly` (default `stable`): `nightly` is the newest git build of ffmpeg
+  - new tools `dovi_tool` (needed by `dvmerge` and `dvcrop`) and `hdr10plus_tool`, from the GitHub releases of quietvoid: [dovi_tool](https://github.com/quietvoid/dovi_tool), [hdr10plus_tool](https://github.com/quietvoid/hdr10plus_tool)
+- `-u, --update` shows the changelog the way deew does: colored headings with the age of the release, `code` highlighted, nested lists indented, up to 120 columns
+- the `[Y/n]` prompts are `[y/n]` now: enter alone asks again
+- `towav`: the help shows aligned 7.1 examples of the channel names
+- the help of a command starts with its description, without the `pearl COMMAND` line, usage errors too
+- README: the external tools table lists every command that needs one
+
 # pearl 0.2.0 - 2026.12.19.:
 - new `spectrogram`, ported from the `spec` [encoding-hun snippet](https://github.com/encoding-hun/snippets): draws the spectrogram of audio files with sox into `<name>.png` in the current directory, every input keeps its channels (only WAV and W64 did before, the others were downmixed to stereo), `-c, --channels 1|2|6|8` converts them, new `-u, --upload` also uploads it to kek.sh (it was always uploaded and deleted before)
 - new `towav`, ported from the `extract2.0`, `extract5.1` and `extract7.1` [encoding-hun snippets](https://github.com/encoding-hun/snippets): decodes audio with ffmpeg to one multichannel WAV, or W64 if it would be bigger than 4 GiB (`-rf, --rf64 auto|always`: WAV with an RF64 header instead), any channel layout; `-s, --split` writes one mono file per channel like the snippets did, `-n, --names dolby|eac3to|ffmpeg|number` sets how they are named (default `dolby`: `_L`, `_R`, `_C`, `_LFE`, `_Ls`, `_Rs`, `_Lrs`, `_Rrs`); the bit depth is the input's, 24 for lossy codecs (it was always 24 before), `-b, --bit-depth` sets it; `-ti, --track`, `-o, --output DIR`

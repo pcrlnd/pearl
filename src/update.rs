@@ -2,11 +2,13 @@
 //! asset of the latest GitHub release.
 
 use crate::{markup::escape, net, reprint, reprintln, rprintln, term, ui};
+use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
+use unicode_width::UnicodeWidthChar;
 
 const REPO: &str = "pcrlnd/pearl";
 const RELEASES_URL: &str = "https://github.com/pcrlnd/pearl/releases/latest";
@@ -155,56 +157,181 @@ fn changes_between<'a>(content: &'a str, from: &str, to: &str, cap: usize) -> (V
     (found, omitted)
 }
 
-/// Greedy word wrap of markup-free text.
-fn wrap_text(text: &str, width: usize) -> Vec<String> {
+/// `2026.11.29.` as a date.
+fn parse_heading_date(text: &str) -> Option<NaiveDate> {
+    let mut it = text.strip_suffix('.')?.split('.');
+    let y = it.next()?.parse::<i32>().ok()?;
+    let m = it.next()?.parse::<u32>().ok()?;
+    let d = it.next()?.parse::<u32>().ok()?;
+    if it.next().is_some() {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(y, m, d)
+}
+
+/// `today`, `yesterday`, `N days ago`, ... for a date `today` is after;
+/// None for today's future.
+fn age_text(date: NaiveDate, today: NaiveDate) -> Option<String> {
+    let days = today.signed_duration_since(date).num_days();
+    Some(match days {
+        i64::MIN..=-1 => return None,
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        2..=13 => format!("{days} days ago"),
+        14..=59 => format!("{} weeks ago", days / 7),
+        60..=729 => format!("{} months ago", days / 30),
+        _ => format!("{} years ago", days / 365),
+    })
+}
+
+/// Markup of a `# pearl X - date:` heading (None for any other heading):
+/// name and version bold cyan, the date and its age dim grey.
+fn heading_markup(line: &str, today: Option<NaiveDate>) -> Option<String> {
+    let text = line.strip_prefix("# ")?.trim_end();
+    let text = text.strip_suffix(':').unwrap_or(text);
+    let (head, date) = match text.split_once(" - ") {
+        Some((head, date)) => (head, Some(date)),
+        None => (text, None),
+    };
+    if !head.starts_with("pearl ") {
+        return None;
+    }
+    let mut out = format!("[bold cyan]{}[/bold cyan]", escape(head));
+    if let Some(date) = date {
+        let mut grey = format!(" - {}", escape(date));
+        let age = today
+            .zip(parse_heading_date(date))
+            .and_then(|(today, date)| age_text(date, today));
+        if let Some(age) = age {
+            grey.push_str(&format!(" ({age})"));
+        }
+        out.push_str(&format!("[color(240)]{grey}[/color(240)]"));
+    }
+    Some(out)
+}
+
+/// Markup of a changelog line: headings as in `heading_markup`, text in
+/// backticks bold yellow (the backticks are not printed).
+fn markup_raw(line: &str, today: Option<NaiveDate>) -> String {
+    let line = heading_markup(line, today).unwrap_or_else(|| escape(line));
+    let mut out = String::with_capacity(line.len());
+    let mut open = false;
+    for c in line.chars() {
+        if c == '`' {
+            out.push_str(if open { "[/bold yellow]" } else { "[bold yellow]" });
+            open = !open;
+        } else {
+            out.push(c);
+        }
+    }
+    format!("[not bold white]{out}[/not bold white]")
+}
+
+/// Columns the text of a line starts at (after the indent and a `- ` marker).
+fn hanging_indent(line: &str) -> usize {
+    let rest = line.trim_start_matches(' ');
+    let lead = line.len() - rest.len();
+    lead + if rest.starts_with("- ") { 2 } else { 0 }
+}
+
+/// Display width of raw text, not counting the backticks (never printed).
+fn raw_width(s: &str) -> usize {
+    s.chars().filter(|&c| c != '`').map(|c| c.width().unwrap_or(0)).sum()
+}
+
+/// Wraps one raw line at spaces to `width` columns, continuation lines
+/// indented by the hanging indent. A word wider than `width` stays whole.
+fn wrap_raw(line: &str, width: usize) -> Vec<String> {
+    if raw_width(line) <= width {
+        return vec![line.to_string()];
+    }
+    let hang = hanging_indent(line);
+    let indent = " ".repeat(hang);
+    let mut words = line[hang..].split(' ');
+    let mut cur = line[..hang].to_string();
+    let mut cur_width = hang;
+    let mut has_word = false;
     let mut lines = Vec::new();
-    let mut cur = String::new();
-    for word in text.split_whitespace() {
-        if !cur.is_empty() && cur.chars().count() + 1 + word.chars().count() > width {
-            lines.push(std::mem::take(&mut cur));
-        }
-        if !cur.is_empty() {
+    // the leading indent and marker belong to the first word
+    if let Some(first) = words.next() {
+        cur.push_str(first);
+        cur_width += raw_width(first);
+        has_word = true;
+    }
+    for word in words {
+        let w = raw_width(word);
+        if cur_width + 1 + w > width && has_word {
+            lines.push(std::mem::replace(&mut cur, indent.clone()));
+            cur_width = hang;
+            cur.push_str(word);
+            cur_width += w;
+        } else {
             cur.push(' ');
+            cur.push_str(word);
+            cur_width += 1 + w;
         }
-        cur.push_str(word);
     }
-    if !cur.is_empty() {
-        lines.push(cur);
-    }
+    lines.push(cur);
     lines
 }
 
+/// The printable markup lines of the changelog lines, long ones wrapped to
+/// `width` columns. A code span split over lines is closed at the end of
+/// each piece and reopened at the start of the next.
+fn wrap_lines(lines: &[&str], width: usize, today: NaiveDate) -> Vec<String> {
+    let mut out = Vec::new();
+    for &line in lines {
+        if line.starts_with("# ") {
+            out.push(markup_raw(line, Some(today)));
+            continue;
+        }
+        let mut open = false;
+        for piece in wrap_raw(line, width) {
+            let mut text = String::new();
+            let body = piece.trim_start_matches(' ');
+            text.push_str(&piece[..piece.len() - body.len()]);
+            if open {
+                text.push('`');
+            }
+            text.push_str(body);
+            if piece.chars().filter(|&c| c == '`').count() % 2 == 1 {
+                open = !open;
+            }
+            if open {
+                text.push('`');
+            }
+            out.push(markup_raw(&text, None));
+        }
+    }
+    out
+}
+
+/// Wrap width for a terminal of `term` columns: the terminal width, at most
+/// 120 and at least 20 so the hanging indent always leaves room for text.
+fn changelog_width(term: usize) -> usize {
+    term.clamp(20, 120)
+}
+
 /// Markup lines of the changes (empty when there is nothing to show).
-fn changes_block(content: &str, from: &str, to: &str, width: usize) -> Vec<String> {
+fn changes_block(content: &str, from: &str, to: &str, width: usize, today: NaiveDate) -> Vec<String> {
     let (sections, omitted) = changes_between(content, from, to, CHANGES_CAP);
     if sections.is_empty() {
         return Vec::new();
     }
     let mut lines = vec![format!(
-        "[bold]Changes in [/bold][bold cyan]pearl[/bold cyan][bold] {from} -> {to}:[/bold]"
+        "[bold]Changes in [/bold][bold cyan]pearl[/bold cyan][bold] {from} \u{2192} {to}:[/bold]"
     )];
+    let mut raw = Vec::new();
     for (i, section) in sections.iter().enumerate() {
         if i > 0 {
-            lines.push(String::new());
+            raw.push("");
         }
-        for (j, line) in section.lines().enumerate() {
-            let line = line.trim_end();
-            if j == 0 {
-                let head = line.trim_start_matches('#').trim();
-                lines.push(format!("[bold]{}[/bold]", escape(head)));
-            } else if let Some(item) = line.strip_prefix("- ") {
-                for (k, piece) in wrap_text(item, width.saturating_sub(4).max(20)).iter().enumerate() {
-                    let lead = if k == 0 { "- " } else { "  " };
-                    lines.push(format!("{lead}{}", escape(piece)));
-                }
-            } else if !line.trim().is_empty() {
-                lines.push(escape(line));
-            }
-        }
+        raw.extend(section.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()));
     }
+    lines.extend(wrap_lines(&raw, width, today));
     if omitted > 0 {
         lines.push(String::new());
-        lines.push(format!("[color(240)]... and {omitted} older pearl versions[/color(240)]"));
+        lines.push(format!("[color(240)]\u{2026} and {omitted} older pearl versions[/color(240)]"));
     }
     lines
 }
@@ -220,10 +347,11 @@ fn fetch_changelog(tag: &str) -> Option<String> {
 
 // --- prompt ---
 
-/// `question [Y/n]`: enter or `y` is yes.
+/// `question [y/n]`: asks again until the answer is `y`/`yes` or `n`/`no`;
+/// end of input is no.
 pub(crate) fn confirm(question: &str) -> bool {
     loop {
-        reprint!("{question} [bold magenta]\\[Y/n][/bold magenta]: ");
+        reprint!("{question} [bold magenta]\\[y/n][/bold magenta]: ");
         let mut line = String::new();
         match std::io::stdin().lock().read_line(&mut line) {
             Ok(0) | Err(_) => {
@@ -233,7 +361,7 @@ pub(crate) fn confirm(question: &str) -> bool {
             Ok(_) => {}
         }
         match line.trim().to_lowercase().as_str() {
-            "" | "y" | "yes" => return true,
+            "y" | "yes" => return true,
             "n" | "no" => return false,
             _ => reprintln!("[red]Please enter Y or N"),
         }
@@ -363,7 +491,8 @@ fn update() -> Result<(), String> {
 
     rprintln!("[bold cyan]pearl[/bold cyan] {VERSION} -> [bold green]{latest}[/bold green]");
     if let Some(content) = fetch_changelog(&release.tag) {
-        let lines = changes_block(&content, VERSION, &latest, term::console_width().min(100));
+        let today = chrono::Utc::now().date_naive();
+        let lines = changes_block(&content, VERSION, &latest, changelog_width(term::console_width()), today);
         if !lines.is_empty() {
             rprintln!("");
             for line in lines {
@@ -393,5 +522,65 @@ pub fn run() -> ! {
     match update() {
         Ok(()) => std::process::exit(0),
         Err(e) => ui::fail(&escape(&e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOG: &str = "# pearl 0.2.0 - 2026.12.19.:\n- first `code` item\n- nested:\n  - a `long nested code span that has to wrap` over lines\n\n# pearl 0.1.0 - 2026.12.18.:\n- old\n";
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn heading_with_age() {
+        let h = heading_markup("# pearl 0.2.0 - 2026.12.19.:", Some(day(2026, 12, 21))).unwrap();
+        assert_eq!(h, "[bold cyan]pearl 0.2.0[/bold cyan][color(240)] - 2026.12.19. (2 days ago)[/color(240)]");
+        assert!(heading_markup("# other 1.0", None).is_none());
+        assert_eq!(age_text(day(2026, 12, 18), day(2026, 12, 19)).as_deref(), Some("yesterday"));
+        assert_eq!(age_text(day(2026, 12, 19), day(2026, 12, 19)).as_deref(), Some("today"));
+        assert!(age_text(day(2026, 12, 20), day(2026, 12, 19)).is_none());
+    }
+
+    #[test]
+    fn backticks_are_bold_yellow() {
+        assert_eq!(
+            markup_raw("- a `b` c", None),
+            "[not bold white]- a [bold yellow]b[/bold yellow] c[/not bold white]"
+        );
+    }
+
+    #[test]
+    fn nested_bullet_wraps_with_hanging_indent() {
+        let lines = wrap_lines(&["  - a `long nested code span` over lines"], 24, day(2026, 12, 19));
+        assert_eq!(
+            lines,
+            [
+                "[not bold white]  - a [bold yellow]long nested code[/bold yellow][/not bold white]",
+                "[not bold white]    [bold yellow]span[/bold yellow] over lines[/not bold white]",
+            ]
+        );
+    }
+
+    #[test]
+    fn block_with_omitted_line() {
+        let today = day(2026, 12, 19);
+        let lines = changes_block(LOG, "0.1.0", "0.2.0", 100, today);
+        assert_eq!(lines[0], "[bold]Changes in [/bold][bold cyan]pearl[/bold cyan][bold] 0.1.0 \u{2192} 0.2.0:[/bold]");
+        assert!(lines[1].contains("(today)"));
+        assert_eq!(lines.len(), 5);
+        let lines = changes_block(LOG, "0.0.1", "0.2.0", 100, today);
+        assert!(!lines.last().unwrap().contains("older"));
+        assert!(changes_block(LOG, "0.2.0", "0.2.0", 100, today).is_empty());
+        let many: String = (1..=7).rev().map(|n| format!("# pearl 0.{n}.0 - 2026.12.1.:\n- x\n\n")).collect();
+        let lines = changes_block(&many, "0.0.1", "0.7.0", 100, today);
+        assert_eq!(lines[lines.len() - 2], "");
+        assert_eq!(
+            lines[lines.len() - 1],
+            "[color(240)]\u{2026} and 2 older pearl versions[/color(240)]"
+        );
     }
 }

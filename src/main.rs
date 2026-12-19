@@ -5,6 +5,8 @@ mod config;
 #[cfg(windows)]
 mod console;
 mod cp437;
+mod dvd;
+mod dovi;
 mod font;
 mod grab;
 mod iso;
@@ -12,7 +14,9 @@ mod itunes;
 mod links;
 mod live;
 mod markup;
+mod mkv;
 mod net;
+mod pathenv;
 mod pgs;
 mod progress;
 mod runners;

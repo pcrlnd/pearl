@@ -33,6 +33,10 @@ mod isoextract;
 mod img2ico;
 mod rename;
 mod tooldownloader;
+mod dvdtomkv;
+mod chapterextract;
+mod dvmerge;
+mod dvcrop;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Group {
@@ -85,10 +89,14 @@ pub const COMMANDS: &[Command] = &[
     Command { group: Group::Audio, spec: &getchannels::SPEC, run: getchannels::run },
     Command { group: Group::Audio, spec: &spectrogram::SPEC, run: spectrogram::run },
     Command { group: Group::Video, spec: &createsample::SPEC, run: createsample::run },
+    Command { group: Group::Video, spec: &dvdtomkv::SPEC, run: dvdtomkv::run },
     Command { group: Group::Video, spec: &thumbnailgen::SPEC, run: thumbnailgen::run },
     Command { group: Group::Video, spec: &imagegen::SPEC, run: imagegen::run },
     Command { group: Group::Video, spec: &changematrix::SPEC, run: changematrix::run },
     Command { group: Group::Video, spec: &settitle::SPEC, run: settitle::run },
+    Command { group: Group::Video, spec: &chapterextract::SPEC, run: chapterextract::run },
+    Command { group: Group::Video, spec: &dvmerge::SPEC, run: dvmerge::run },
+    Command { group: Group::Video, spec: &dvcrop::SPEC, run: dvcrop::run },
     Command { group: Group::Subtitles, spec: &substoforced::SPEC, run: substoforced::run },
     Command { group: Group::Subtitles, spec: &utf8toansi::SPEC, run: utf8toansi::run },
     Command { group: Group::Subtitles, spec: &ansitoutf8::SPEC, run: ansitoutf8::run },

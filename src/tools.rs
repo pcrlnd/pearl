@@ -10,22 +10,38 @@ pub fn tools_dir() -> Option<PathBuf> {
     Some(crate::config::exe_dir()?.join("tools"))
 }
 
-/// The tools `pearl tooldownloader` can download.
-const DOWNLOADABLE: [&str; 4] = ["ffmpeg", "ffprobe", "sox", "qaac"];
+/// The subfolders of the tools folder, one per downloadable tool (`tools/ffmpeg/ffprobe`,
+/// `tools/sox/sox`, `tools/qaac/qaac64.exe`, `tools/dovi_tool/dovi_tool`,
+/// `tools/hdr10plus_tool/hdr10plus_tool`).
+pub const TOOL_FOLDERS: [&str; 5] = ["ffmpeg", "sox", "qaac", "dovi_tool", "hdr10plus_tool"];
 
-/// Looks for the first of `files` in the tools folder, then on PATH.
-fn search(files: &[String]) -> Option<PathBuf> {
+/// The tools `pearl tooldownloader` can download.
+const DOWNLOADABLE: [&str; 6] = ["ffmpeg", "ffprobe", "sox", "qaac", "dovi_tool", "hdr10plus_tool"];
+
+/// Where the tools are looked for in the tools folder `root`: the subfolders first, then the
+/// folder itself (the installs of pearl 0.2.0 are flat there).
+fn tool_dirs(root: &Path) -> Vec<PathBuf> {
+    TOOL_FOLDERS.iter().map(|f| root.join(f)).chain([root.to_path_buf()]).collect()
+}
+
+/// The first of `files` found in `dirs`, then in the folders of `path` (a PATH value).
+fn search_in(files: &[String], dirs: &[PathBuf], path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     let in_dirs = |dirs: &[PathBuf]| {
         files
             .iter()
             .flat_map(|file| dirs.iter().map(move |dir| dir.join(file)))
             .find(|candidate| candidate.is_file())
     };
-    if let Some(found) = tools_dir().and_then(|dir| in_dirs(&[dir])) {
+    if let Some(found) = in_dirs(dirs) {
         return Some(found);
     }
-    let path = std::env::var_os("PATH")?;
-    in_dirs(&std::env::split_paths(&path).collect::<Vec<_>>())
+    in_dirs(&std::env::split_paths(path?).collect::<Vec<_>>())
+}
+
+/// Looks for the first of `files` in the tools folder (its subfolders, then itself), then on PATH.
+fn search(files: &[String]) -> Option<PathBuf> {
+    let dirs = tools_dir().map(|root| tool_dirs(&root)).unwrap_or_default();
+    search_in(files, &dirs, std::env::var_os("PATH").as_deref())
 }
 
 fn not_found(name: &str) -> ! {
@@ -196,5 +212,63 @@ pub fn sox_has_spectrogram(sox: &Path) -> bool {
             !text.contains("Cannot find an effect")
         }
         Err(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pearl-tools-search-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x").unwrap();
+    }
+
+    #[test]
+    fn subfolders_come_before_the_tools_folder() {
+        let root = Path::new("/t/tools");
+        let dirs = tool_dirs(root);
+        let names: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+        assert_eq!(
+            names,
+            [
+                Path::new("/t/tools/ffmpeg"),
+                Path::new("/t/tools/sox"),
+                Path::new("/t/tools/qaac"),
+                Path::new("/t/tools/dovi_tool"),
+                Path::new("/t/tools/hdr10plus_tool"),
+                root
+            ]
+        );
+    }
+
+    #[test]
+    fn search_order_is_subfolder_then_flat_then_path() {
+        let root = temp("order");
+        let on_path = temp("order-path");
+        let files = vec!["ffprobe".to_owned()];
+        let path = std::env::join_paths([&on_path]).unwrap();
+        let dirs = tool_dirs(&root);
+        assert_eq!(search_in(&files, &dirs, Some(&path)), None);
+        touch(&on_path.join("ffprobe"));
+        assert_eq!(search_in(&files, &dirs, Some(&path)), Some(on_path.join("ffprobe")));
+        // an install of 0.2.0 lying flat in tools/ wins over the PATH
+        touch(&root.join("ffprobe"));
+        assert_eq!(search_in(&files, &dirs, Some(&path)), Some(root.join("ffprobe")));
+        // the subfolder wins over both
+        touch(&root.join("ffmpeg/ffprobe"));
+        assert_eq!(search_in(&files, &dirs, Some(&path)), Some(root.join("ffmpeg/ffprobe")));
+        // sox lives in its own folder
+        touch(&root.join("sox/sox"));
+        assert_eq!(search_in(&["sox".to_owned()], &dirs, None), Some(root.join("sox/sox")));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&on_path);
     }
 }

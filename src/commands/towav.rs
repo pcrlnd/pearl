@@ -15,10 +15,10 @@ pub static SPEC: cli::Spec = cli::Spec {
             "NAME",
             &[
                 "channel names for [green]--split[/green]:",
-                "[bold color(231)]dolby[/bold color(231)]: L R C LFE Ls Rs",
-                "[bold color(231)]eac3to[/bold color(231)]: L R C LFE SL SR",
-                "[bold color(231)]ffmpeg[/bold color(231)]: FL FR FC LFE BL BR",
-                "[bold color(231)]number[/bold color(231)]: 1 2 3 ...",
+                "[bold color(231)]dolby[/bold color(231)]:  L  R  C  LFE Lrs Rrs Ls Rs",
+                "[bold color(231)]eac3to[/bold color(231)]: L  R  C  LFE BL  BR  SL SR",
+                "[bold color(231)]ffmpeg[/bold color(231)]: FL FR FC LFE BL  BR  SL SR",
+                "[bold color(231)]number[/bold color(231)]: 1  2  3  4   5   6   7  8",
             ],
         )
         .choices(&["dolby", "eac3to", "ffmpeg", "number"])
@@ -584,6 +584,17 @@ mod tests {
         assert_eq!(pick_format(Some("16"), &det("flac", "s32", 0, 24)), S16);
         assert_eq!(pick_format(Some("32f"), &det("flac", "s32", 0, 24)), F32);
         assert_eq!(pick_format(None, &det("flac", "s32", 0, 24)), S24);
+    }
+
+    #[test]
+    fn help_examples_match_the_names() {
+        let opt = SPEC.opts.iter().find(|o| o.long == "--names").unwrap();
+        let lines: Vec<String> = opt.help[1..].iter().map(|l| markup::strip(l)).collect();
+        let list = channel_list(Some("7.1"), 8);
+        for (line, conv) in lines.iter().zip([Names::Dolby, Names::Eac3to, Names::Ffmpeg, Names::Number]) {
+            let shown: Vec<&str> = line.split_once(": ").unwrap().1.split_whitespace().collect();
+            assert_eq!(shown, channel_names(list.as_deref(), 8, conv).iter().map(|s| s.as_str()).collect::<Vec<_>>(), "{line}");
+        }
     }
 
     #[test]

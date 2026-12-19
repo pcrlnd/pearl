@@ -24,82 +24,74 @@ The binary goes to `~/.local/share/pearl/pearl` on Linux and macOS (the installe
 
 ## Commands
 
-**AUDIO**
+```
+$ pearl
+pearl 0.3.0
 
-| Command | Description |
-| --- | --- |
-| audiostretch | stretch audio between frame rates with sox |
-| downmix | downmix to stereo with ffmpeg or Dolby coefficients |
-| towav | decode audio to WAV or W64 |
-| qaac | encode audio to stereo AAC with qaac |
-| getdialnorm | show where the dialnorm of AC-3/E-AC-3 changes |
-| getchannels | show where the channels of AC-3/E-AC-3 change |
-| spectrogram | draw the spectrogram of audio files with sox |
+USAGE: pearl [-h] [-v] [-u] [-gc] [-c] COMMAND [ARGS ...]
 
-**VIDEO**
+FLAGS:
+  -h, --help                show this help message.
+  -v, --version             show the version.
+  -u, --update              update pearl to the latest release.
+  -gc, --generate-config    generate a config.toml next to pearl with every option, commented out
+  -c, --config              show the config location and the current config
 
-| Command | Description |
-| --- | --- |
-| createsample | cut a sample from a video |
-| thumbnailgen | make a thumbnail sheet of a video |
-| imagegen | save evenly spaced screenshots of a video |
-| changematrix | change the color matrix of H.264 video without re-encoding |
-| settitle | set the title of MKV files |
+AUDIO:
+  audiostretch              stretch audio between frame rates with sox
+  downmix                   downmix to stereo with ffmpeg or Dolby coefficients
+  towav                     decode audio to WAV or W64
+  qaac                      encode audio to stereo AAC with qaac
+  getdialnorm               show where the dialnorm of AC-3/E-AC-3 changes
+  getchannels               show where the channels of AC-3/E-AC-3 change
+  spectrogram               draw the spectrogram of audio files with sox
 
-**SUBTITLES**
+VIDEO:
+  createsample              cut a sample from a video
+  dvdtomkv                  remux DVD titles to MKV with mkvmerge
+  thumbnailgen              make a thumbnail sheet of a video
+  imagegen                  save evenly spaced screenshots of a video
+  changematrix              change the H.264 color matrix without re-encoding
+  settitle                  set the title of MKV files
+  chapterextract            extract chapters from MPLS playlists and videos
+  dvmerge                   merge Dolby Vision and HDR10 video into one stream
+  dvcrop                    remove the letterbox offsets from the Dolby Vision metadata
 
-| Command | Description |
-| --- | --- |
-| substoforced | make forced subtitles from full SRTs |
-| utf8toansi | convert UTF-8 text files to ANSI (Windows-1250) |
-| ansitoutf8 | convert ANSI (Windows-1250) text files to UTF-8 |
+SUBTITLES:
+  substoforced              make forced subtitles from full SRTs
+  utf8toansi                convert UTF-8 text files to ANSI (Windows-1250)
+  ansitoutf8                convert ANSI (Windows-1250) text files to UTF-8
 
-**NFO**
+NFO:
+  nfocat                    print NFO files (CP437) in the terminal
+  nfopng                    render an NFO file to PNG
+  img2ansi                  convert images to block character art
+  sfv                       make an SFV of the video files in a folder
 
-| Command | Description |
-| --- | --- |
-| nfocat | print NFO files (CP437) in the terminal |
-| nfopng | render an NFO file to PNG |
-| img2ansi | convert images to block character art |
-| sfv | make an SFV of the video files in a folder |
+DOWNLOAD:
+  fastgrab                  download files over many connections
 
-**DOWNLOAD**
+UPLOAD:
+  keksh                     upload images to kek.sh
+  buzzup                    upload files to buzzheavier
+  compup                    upload comparison screenshots and print the BBCode
 
-| Command | Description |
-| --- | --- |
-| fastgrab | download files over many connections |
+SYSTEM:
+  wslremount                remount Windows drive letters under /mnt in WSL
+  winuptime                 show how long Windows has been running (works in WSL)
+  runat                     run a command at a given time
+  myip                      show your public IP address and location
+  isoextract                extract ISO images
+  img2ico                   make an icon (.ico) from an image
+  rename                    replace text in file names
+  tooldownloader            download external tools next to pearl
 
-**UPLOAD**
-
-| Command | Description |
-| --- | --- |
-| keksh | upload images to kek.sh |
-| buzzup | upload files to buzzheavier |
-| compup | upload comparison screenshots and print the BBCode |
-
-**SYSTEM**
-
-| Command | Description |
-| --- | --- |
-| wslremount | remount Windows drive letters under /mnt in WSL |
-| winuptime | show how long Windows has been running (works in WSL) |
-| runat | run a command at a given time |
-| myip | show your public IP address and location |
-| isoextract | extract ISO images |
-| img2ico | make an icon (.ico) from an image with ImageMagick |
-| rename | replace text in file names |
-| tooldownloader | download ffmpeg, sox and qaac next to pearl |
+run pearl COMMAND -h to see a command's options.
+```
 
 ## Config
 
-An optional TOML file sets the defaults of the options.
-
-`config.toml` lives next to the binary, on every OS:
-
-| OS | Location |
-| --- | --- |
-| Linux, macOS | `~/.local/share/pearl/config.toml` |
-| Windows | `%LOCALAPPDATA%\Programs\pearl\config.toml` |
+An optional `config.toml` file sets the defaults of the options, (next to the binary, on every OS)
 
 `pearl -gc` generates a `config.toml` with every option commented out, `pearl -c` shows the location and the current config. Set `PEARL_CONFIG` to use another file.
 
@@ -107,23 +99,27 @@ One table per command, named like the command (`[downmix]`, `[substoforced]`). T
 
 Precedence: command line > config > built-in default. `pearl COMMAND -h` shows the defaults that come from the config. Unknown tables, keys, wrong types and invalid choices are errors; values like times and numbers are checked by the command and the error says `(from config.toml)`.
 
-Not configurable (per-run options): `--output` FILE of nfopng, thumbnailgen and createsample, substoforced `--reference`, `--folder` and `--delete`, wslremount `--force`, and `-h`. The `-o DIR` of utf8toansi, ansitoutf8 and imagegen can be set.
-
-```toml
-[downmix]
-mode = "ffmpeg"
-normalize = -1
-
-[createsample]
-start = "10:00"
-length = 60
-
-[img2ansi]
-dither = true
-```
+Not configurable (per-run options): `--output` FILE of nfopng, thumbnailgen, createsample, changematrix and sfv, `--output` DIR of dvdtomkv, chapterextract and isoextract, `--force` of dvdtomkv, dvmerge, dvcrop, isoextract, fastgrab, wslremount and tooldownloader, `--list` of dvdtomkv and isoextract, `--title` of dvdtomkv and settitle, `--all` and `--dry-run` of rename, `--path` of tooldownloader, `--reference`, `--folder` and `--delete` of substoforced, and `-h`. The `-o DIR` of utf8toansi, ansitoutf8 and imagegen can be set.
 
 ## External tools
 
-Some commands need these tools. They are looked up in the `tools` folder next to the pearl binary first, then on PATH.
+Some commands need these tools. They are looked up in the `tools` folder next to the pearl binary first (every tool in its own subfolder), then on PATH.
 
-`pearl tooldownloader all` downloads ffmpeg (with ffprobe), sox and qaac into that folder (`pearl tooldownloader ffmpeg` for just one, `-f` to download again even if up to date). ffmpeg and ffprobe are the latest stable GPL static builds (BtbN on Windows and Linux, martin-riedl.de on macOS), sox is sox_ng, the maintained SoX fork, from the full builds of [pcrlnd/sox-builds](https://github.com/pcrlnd/sox-builds) and qaac is the latest release of [nu774/qaac](https://github.com/nu774/qaac). qaac is a Windows program, so it is only downloaded on Windows and in WSL (where `tools/qaac64.exe` runs through interop). Apple's CoreAudioToolbox DLLs (`tools/QTfiles64`) are not redistributable, so they are never bundled: pearl downloads Apple's iTunes installer on your machine (about 200 MB) and takes the DLLs out of it, the same files qaac's makeportable script copies.
+| Command | Tools |
+| --- | --- |
+| audiostretch | ffmpeg, sox |
+| downmix, towav, thumbnailgen, imagegen | ffmpeg, ffprobe |
+| qaac | ffmpeg, ffprobe, qaac |
+| getdialnorm, getchannels | ffmpeg, ffprobe (not for raw AC-3/E-AC-3 files) |
+| spectrogram | ffmpeg, ffprobe, sox |
+| createsample | mkvmerge, ffprobe (optional, checks the length) |
+| dvdtomkv | mkvmerge |
+| changematrix | ffmpeg, ffprobe, optionally mkvmerge, mkvextract, mkvpropedit |
+| settitle | mkvpropedit |
+| chapterextract | mkvmerge, mkvextract |
+| dvmerge, dvcrop | dovi_tool, ffmpeg, ffprobe, mkvmerge |
+| fastgrab | aria2c or curl |
+| compup | oxipng with `--oxipng` |
+| img2ico | magick (ImageMagick 7) |
+
+`pearl tooldownloader all` downloads ffmpeg (with ffprobe), sox, qaac, [dovi_tool](https://github.com/quietvoid/dovi_tool) and [hdr10plus_tool](https://github.com/quietvoid/hdr10plus_tool) into those folders (`pearl tooldownloader ffmpeg` for just one, `-f` to download again even if up to date). Tools of 0.2.0 lying flat in `tools` are still found and are moved into the subfolders at the next run. `-p` also adds the folders to PATH. ffmpeg and ffprobe are GPL static builds (BtbN on Windows and Linux, martin-riedl.de on macOS): the latest stable one by default, `-b nightly` gets the newest git build (config: `[tooldownloader]` `ffmpeg-build = "nightly"`). sox is sox_ng, the maintained SoX fork, from the full builds of [pcrlnd/sox-builds](https://github.com/pcrlnd/sox-builds) and qaac is the latest release of [nu774/qaac](https://github.com/nu774/qaac). qaac is a Windows program, so it is only downloaded on Windows and in WSL (where `tools/qaac/qaac64.exe` runs through interop). Apple's CoreAudioToolbox DLLs (`tools/qaac/QTfiles64`) are not redistributable, so they are never bundled: pearl downloads Apple's iTunes installer on your machine (about 200 MB) and takes the DLLs out of it, the same files qaac's makeportable script copies.
