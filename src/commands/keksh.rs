@@ -75,7 +75,7 @@ pub fn upload_bytes(agent: &ureq::Agent, data: &[u8], file_name: &str, ctype: &s
     }
 }
 
-fn upload(agent: &ureq::Agent, path: &Path) -> Result<String, String> {
+pub(super) fn upload(agent: &ureq::Agent, path: &Path) -> Result<String, String> {
     let data = std::fs::read(path).map_err(|e| format!("cannot read file: {e}"))?;
     let file_name = path
         .file_name()

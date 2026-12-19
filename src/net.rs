@@ -40,6 +40,19 @@ pub fn agent_long() -> ureq::Agent {
         .into()
 }
 
+/// Agent for `fastgrab`: it does not follow redirects (the caller does, so credentials stay
+/// with their host).
+pub fn agent_grab() -> ureq::Agent {
+    config()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .accept_encoding("identity")
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .build()
+        .into()
+}
+
 /// First `max` characters of `s`, single line.
 pub fn excerpt(s: &str, max: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");

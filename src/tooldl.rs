@@ -1,7 +1,7 @@
 //! `pearl tooldownloader`: downloads the external tools into the `tools` folder next to pearl.
 //!
 //! ffmpeg and ffprobe (the latest stable GPL static build from BtbN on Windows and Linux, from
-//! martin-riedl.de on macOS), sox (the sox_ng builds of pcrlnd/sox-builds) and qaac64 (the latest
+//! martin-riedl.de on macOS), sox (the sox_ng builds of pcrlnd/sox-builds) and qaac (the latest
 //! release of nu774/qaac, plus Apple's CoreAudioToolbox taken out of Apple's iTunes installer, see
 //! `itunes.rs`). Only what is missing or out of date is downloaded, every file is verified with
 //! its SHA-256 where one is published, and the commands find the tools there before the PATH.
@@ -29,7 +29,7 @@ const ITUNES_URL: &str = "https://www.apple.com/itunes/download/win64";
 const ITUNES_NAME: &str = "iTunes64Setup.exe";
 
 /// The tools, in the order they are listed. `QTfiles64` is Apple's CoreAudioToolbox for qaac.
-const NAMES: [&str; 5] = ["ffmpeg", "ffprobe", "sox", "qaac64", "QTfiles64"];
+const NAMES: [&str; 5] = ["ffmpeg", "ffprobe", "sox", "qaac", "QTfiles64"];
 const FFMPEG: usize = 0;
 const FFPROBE: usize = 1;
 const SOX: usize = 2;
@@ -37,7 +37,7 @@ const QAAC: usize = 3;
 const QTFILES: usize = 4;
 
 /// What the command line can ask for, and the tools (indexes into [`NAMES`]) each one is.
-pub const CHOICES: [&str; 3] = ["ffmpeg", "sox", "qaac64"];
+pub const CHOICES: [&str; 3] = ["ffmpeg", "sox", "qaac"];
 
 fn ids_for(choice: &str) -> &'static [usize] {
     match choice {
@@ -120,7 +120,7 @@ impl Platform {
         format!("{os} {arch}")
     }
 
-    /// qaac64 is a Windows x64 program: it runs on Windows and, through interop, in WSL.
+    /// qaac is a Windows x64 program: it runs on Windows and, through interop, in WSL.
     fn runs_qaac(self) -> bool {
         self.arch == Arch::X86_64 && (self.os == Os::Windows || (self.os == Os::Linux && self.wsl))
     }
@@ -216,7 +216,11 @@ fn probe(id: usize, path: &Path) -> Option<(String, Option<String>)> {
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     let text = text.trim_start().to_owned();
     match id {
-        SOX => parse_sox_version(&text).map(|v| (v, None)),
+        // the minimal builds have no spectrogram effect: a different build of the same version
+        SOX => parse_sox_version(&text).map(|v| {
+            let v = if crate::tools::sox_has_spectrogram(path) { v } else { format!("{v} (minimal)") };
+            (v, None)
+        }),
         QAAC => parse_qaac_check(&text),
         _ => parse_ffmpeg_version(&text).map(|v| (v, None)),
     }
@@ -247,7 +251,7 @@ impl Current {
     }
 }
 
-/// The tool `id` in `dir` (and CoreAudioToolbox's version for qaac64); one elsewhere (on the PATH)
+/// The tool `id` in `dir` (and CoreAudioToolbox's version for qaac); one elsewhere (on the PATH)
 /// is noted.
 fn installed(dir: &Path, id: usize) -> (Current, Option<String>) {
     if id == QTFILES {
@@ -347,9 +351,9 @@ fn btbn_tag(platform: Platform) -> Option<&'static str> {
 /// The asset of pcrlnd/sox-builds for the platform (macOS has one universal binary).
 fn sox_asset(platform: Platform) -> Option<&'static str> {
     match (platform.os, platform.arch) {
-        (Os::Linux, Arch::X86_64) => Some("sox-linux-x86_64"),
-        (Os::Windows, Arch::X86_64) => Some("sox-windows-x86_64.exe"),
-        (Os::MacOs, Arch::X86_64 | Arch::Aarch64) => Some("sox-macos-universal"),
+        (Os::Linux, Arch::X86_64) => Some("sox-linux-x86_64-full"),
+        (Os::Windows, Arch::X86_64) => Some("sox-windows-x86_64-full.exe"),
+        (Os::MacOs, Arch::X86_64 | Arch::Aarch64) => Some("sox-macos-universal-full"),
         _ => None,
     }
 }
@@ -702,7 +706,7 @@ struct ToolInfo {
     /// Index into [`NAMES`].
     id: usize,
     current: Current,
-    /// CoreAudioToolbox's version, for qaac64.
+    /// CoreAudioToolbox's version, for qaac.
     toolbox: Option<String>,
     latest: Option<String>,
     action: Action,
@@ -1246,13 +1250,13 @@ pub fn run_cli(choices: &[String], force: bool) -> i32 {
         want[QAAC] = false;
         want[QTFILES] = false;
         crate::rprintln!(
-            "[bold cyan]qaac64[/bold cyan] is a Windows program (x64 Windows or WSL): skipped on {}",
+            "[bold cyan]qaac[/bold cyan] is a Windows program (x64 Windows or WSL): skipped on {}",
             platform.describe()
         );
     }
     if explicit && want[QAAC] && !platform.runs_qaac() {
         ui::error(&format!(
-            "[bold yellow]qaac64[/bold yellow] is a Windows program, it can only be downloaded on x64 Windows or in WSL, not on {}",
+            "[bold yellow]qaac[/bold yellow] is a Windows program, it can only be downloaded on x64 Windows or in WSL, not on {}",
             platform.describe()
         ));
         return 1;
@@ -1323,7 +1327,7 @@ pub fn run_cli(choices: &[String], force: bool) -> i32 {
             };
             let tool = match NAMES[check.tools[check.jobs[j].tools[0]].id] {
                 "ffprobe" | "ffmpeg" => "ffmpeg",
-                "QTfiles64" | "qaac64" => "qaac64",
+                "QTfiles64" | "qaac" => "qaac",
                 _ => "sox",
             };
             screen.add_bar(n, tool, "download", COLOR_DOWNLOAD, &label)
@@ -1420,10 +1424,10 @@ mod tests {
         assert_eq!(btbn_tag(LINUX), Some("linux64"));
         assert_eq!(btbn_tag(WINDOWS), Some("win64"));
         assert_eq!(btbn_tag(MAC_ARM), None);
-        assert_eq!(sox_asset(LINUX), Some("sox-linux-x86_64"));
-        assert_eq!(sox_asset(WINDOWS), Some("sox-windows-x86_64.exe"));
-        assert_eq!(sox_asset(MAC_ARM), Some("sox-macos-universal"));
-        assert_eq!(sox_asset(MAC_INTEL), Some("sox-macos-universal"));
+        assert_eq!(sox_asset(LINUX), Some("sox-linux-x86_64-full"));
+        assert_eq!(sox_asset(WINDOWS), Some("sox-windows-x86_64-full.exe"));
+        assert_eq!(sox_asset(MAC_ARM), Some("sox-macos-universal-full"));
+        assert_eq!(sox_asset(MAC_INTEL), Some("sox-macos-universal-full"));
         assert_eq!(sox_asset(Platform { os: Os::Linux, arch: Arch::Aarch64, wsl: false }), None);
         assert_eq!(
             macos_url(MAC_ARM, "ffprobe").as_deref(),
@@ -1437,7 +1441,7 @@ mod tests {
         let ids = |p| jobs_for(p).iter().map(|j| j.0.clone()).collect::<Vec<_>>();
         assert_eq!(ids(LINUX), vec![vec![0, 1], vec![2], vec![3], vec![4]]);
         assert_eq!(ids(MAC_ARM), vec![vec![0], vec![1], vec![2], vec![3], vec![4]]);
-        // qaac64 is a Windows x64 program: Windows and WSL only
+        // qaac is a Windows x64 program: Windows and WSL only
         let qaac = |p| jobs_for(p).iter().filter(|j| j.0 == [QAAC] || j.0 == [QTFILES]).all(|j| j.1.is_some());
         assert!(qaac(WINDOWS) && qaac(WSL));
         assert!(!qaac(LINUX) && !qaac(MAC_ARM) && !qaac(MAC_INTEL));
@@ -1450,15 +1454,15 @@ mod tests {
     fn choices_are_tools() {
         assert_eq!(ids_for("ffmpeg"), [FFMPEG, FFPROBE]);
         assert_eq!(ids_for("sox"), [SOX]);
-        assert_eq!(ids_for("qaac64"), [QAAC, QTFILES]);
+        assert_eq!(ids_for("qaac"), [QAAC, QTFILES]);
     }
 
     #[test]
     fn release_json() {
         let json = format!(
             r#"{{"tag_name":"14.9.0.1","assets":[
-                {{"name":"sox-linux-x86_64","browser_download_url":"https://x/sox-linux-x86_64","digest":"sha256:{HASH_A}"}},
-                {{"name":"sox-macos-universal","browser_download_url":"https://x/sox-macos-universal"}},
+                {{"name":"sox-linux-x86_64-full","browser_download_url":"https://x/sox-linux-x86_64-full","digest":"sha256:{HASH_A}"}},
+                {{"name":"sox-macos-universal-full","browser_download_url":"https://x/sox-macos-universal-full"}},
                 {{"name":"SHA256SUMS","browser_download_url":"https://x/SHA256SUMS"}}]}}"#
         );
         let release = parse_release(&json, "r").unwrap();
@@ -1469,7 +1473,7 @@ mod tests {
         // the list of the release wins over the digest GitHub computed
         let plan = plan_for_asset(&release.assets, &release.assets[0], Some("SHA256SUMS"), false).unwrap();
         assert_eq!(plan.kind, Kind::Raw);
-        assert_eq!(plan.checksum, Checksum::Url { url: "https://x/SHA256SUMS".into(), name: "sox-linux-x86_64".into() });
+        assert_eq!(plan.checksum, Checksum::Url { url: "https://x/SHA256SUMS".into(), name: "sox-linux-x86_64-full".into() });
         // without a list: the digest; with neither: an error (or none, when optional)
         let plan = plan_for_asset(&release.assets, &release.assets[0], None, false).unwrap();
         assert_eq!(plan.checksum, Checksum::Known(HASH_A.into()));
@@ -1498,7 +1502,7 @@ mod tests {
     fn archive_kinds_and_side_checksums() {
         assert_eq!(Kind::of("ffmpeg-n9.0-latest-linux64-gpl-9.0.tar.xz"), Kind::TarXz);
         assert_eq!(Kind::of("ffmpeg-n9.0-latest-win64-gpl-9.0.zip"), Kind::Zip);
-        assert_eq!(Kind::of("sox-windows-x86_64.exe"), Kind::Raw);
+        assert_eq!(Kind::of("sox-windows-x86_64-full.exe"), Kind::Raw);
         let archive = asset("a.zip", Some(&format!("sha256:{HASH_A}")));
         let side = asset("a.zip.sha256", None);
         let plan = plan_for_asset(&[archive.clone(), side], &archive, None, false).unwrap();
@@ -1507,10 +1511,10 @@ mod tests {
 
     #[test]
     fn sha256sums_format() {
-        let text = format!("{HASH_A}  sox-linux-x86_64\n{HASH_B} *sox-windows-x86_64.exe\n\nnot a hash  file\n");
-        assert_eq!(parse_sha256(&text, "sox-linux-x86_64").as_deref(), Some(HASH_A));
-        assert_eq!(parse_sha256(&text, "sox-windows-x86_64.exe").as_deref(), Some(HASH_B));
-        assert_eq!(parse_sha256(&text, "sox-macos-universal"), None);
+        let text = format!("{HASH_A}  sox-linux-x86_64-full\n{HASH_B} *sox-windows-x86_64-full.exe\n\nnot a hash  file\n");
+        assert_eq!(parse_sha256(&text, "sox-linux-x86_64-full").as_deref(), Some(HASH_A));
+        assert_eq!(parse_sha256(&text, "sox-windows-x86_64-full.exe").as_deref(), Some(HASH_B));
+        assert_eq!(parse_sha256(&text, "sox-macos-universal-full"), None);
         // a bare hash (a .sha256 file)
         assert_eq!(parse_sha256(&format!("{}\n", HASH_A.to_uppercase()), "anything").as_deref(), Some(HASH_A));
         assert_eq!(url_file_name("https://h/x/1789931890_9.0.2/ffmpeg.zip?a=b"), "ffmpeg.zip");
@@ -1563,7 +1567,7 @@ mod tests {
     #[test]
     fn what_to_do() {
         let btbn = Source::Btbn { tag: "linux64" };
-        let sox = Source::Sox { asset: "sox-linux-x86_64" };
+        let sox = Source::Sox { asset: "sox-linux-x86_64-full" };
         let found = |v: &str| Current::Found { path: PathBuf::from("x"), version: v.to_owned() };
         // BtbN: 9.0.x builds are 9.0
         assert_eq!(decide(&found("n9.0.2-982-gabc-2026"), Some("9.0"), &btbn), Action::UpToDate);
@@ -1576,6 +1580,8 @@ mod tests {
         assert_eq!(decide(&found("14.9.0.1"), Some("14.9.0.1"), &sox), Action::UpToDate);
         assert_eq!(decide(&found("14.9.0"), Some("14.9.0.1"), &sox), Action::Update);
         assert_eq!(decide(&found("14.4.2"), Some("14.9.0.1"), &sox), Action::Update);
+        // a minimal build of the same version is replaced by the full one
+        assert_eq!(decide(&found("14.9.0.1 (minimal)"), Some("14.9.0.1"), &sox), Action::Update);
         // qaac
         assert_eq!(decide(&found("3.07"), Some("3.07"), &Source::Qaac), Action::UpToDate);
         assert_eq!(decide(&found("3.06"), Some("3.07"), &Source::Qaac), Action::Update);

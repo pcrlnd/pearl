@@ -1,6 +1,6 @@
 [package]
 name = "pearl"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "pcroland's encoding, audio and release lab toolkit"
 license = "MIT"
@@ -10,13 +10,14 @@ readme = "README.md"
 
 [dependencies]
 ab_glyph = "0.2"
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 crc32fast = "1.5"
 encoding_rs = "0.8"
 glob = "0.3.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11.3"
 terminal_size = "0.4"
 toml = "1.2.3"
@@ -26,7 +27,9 @@ tar = { version = "0.4", default-features = false }
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "optimization"] }
 cab = "0.6"
 msi = "0.11"
+rpassword = "7.5"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+ctrlc = "3.5.4"
 
 [build-dependencies]
 winresource = "0.1"

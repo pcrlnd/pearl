@@ -25,15 +25,28 @@ pub struct Arg {
     /// Takes all the remaining positionals (`INPUT ...`).
     pub multiple: bool,
     pub required: bool,
+    /// Last positional that takes everything after the preceding positionals
+    /// as it is: no option parsing, no `-h`, no glob expansion (`pearl runat TIME COMMAND ...`).
+    pub rest: bool,
+    /// Windows expands globs in file arguments; `false` for plain text arguments.
+    pub expand: bool,
 }
 
 impl Arg {
     /// A required, single positional.
     pub const fn new(name: &'static str, help: &'static [&'static str]) -> Arg {
-        Arg { name, help, multiple: false, required: true }
+        Arg { name, help, multiple: false, required: true, rest: false, expand: true }
     }
     pub const fn multiple(self) -> Arg {
         Arg { multiple: true, ..self }
+    }
+    /// The last positional takes the rest of the command line untouched (implies `multiple`).
+    pub const fn rest(self) -> Arg {
+        Arg { rest: true, multiple: true, ..self }
+    }
+    /// A plain text argument: never expanded as a glob on Windows (`*` and `[x]` are text).
+    pub const fn text(self) -> Arg {
+        Arg { expand: false, ..self }
     }
     pub const fn optional(self) -> Arg {
         Arg { required: false, ..self }
@@ -461,15 +474,23 @@ pub fn top_usage_error(msg: &str) -> ! {
 
 // ---------------------------------------------------------------- parsing
 
+/// The glob pattern for a file argument, or `None` if it has no `*` or `?`.
+/// Only `*` and `?` are wildcards: `[` and `]` are ordinary characters.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wildcard_pattern(s: &str) -> Option<String> {
+    s.contains(['*', '?']).then(|| s.replace('[', "[[]"))
+}
+
 #[cfg(windows)]
 fn expand(arg: OsString) -> Vec<OsString> {
-    let Some(s) = arg.to_str() else {
+    let Some(pattern) = arg.to_str().and_then(wildcard_pattern) else {
         return vec![arg];
     };
-    if !s.contains(['*', '?', '[']) || std::path::Path::new(s).exists() {
+    if std::path::Path::new(&arg).exists() {
         return vec![arg];
     }
-    match glob::glob(s) {
+    let options = glob::MatchOptions { case_sensitive: false, ..glob::MatchOptions::new() };
+    match glob::glob_with(&pattern, options) {
         Ok(paths) => {
             let mut v: Vec<OsString> = paths.filter_map(Result::ok).map(PathBuf::into_os_string).collect();
             v.sort();
@@ -479,22 +500,83 @@ fn expand(arg: OsString) -> Vec<OsString> {
     }
 }
 
-/// Parses the arguments after the command name. Prints the help and exits
-/// itself, and exits with 2 on a usage error.
-pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
-    if args.is_empty() && spec.args.iter().any(|a| a.required) {
-        print_help(spec);
-        std::process::exit(1);
-    }
-    let asks_help = args
-        .iter()
-        .take_while(|a| *a != "--")
-        .any(|a| a == "-h" || a == "--help");
-    let defaults = if asks_help {
-        config::Defaults::default()
-    } else {
-        config::load(spec).unwrap_or_else(|e| ui::fail(&e))
+/// Applies `expand` to the positionals that are file arguments: not the rest
+/// argument and not the plain text ones ([`Arg::text`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn expand_positionals(
+    spec: &Spec,
+    positionals: Vec<OsString>,
+    expand: impl Fn(OsString) -> Vec<OsString>,
+) -> Vec<OsString> {
+    let rest_at = rest_index(spec).unwrap_or(usize::MAX);
+    positionals
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, p)| {
+            let arg = spec.args.get(i).or_else(|| spec.args.last().filter(|a| a.multiple));
+            if i < rest_at && arg.is_some_and(|a| a.expand) { expand(p) } else { vec![p] }
+        })
+        .collect()
+}
+
+/// Why parsing stopped early.
+#[derive(Debug, PartialEq)]
+enum Stop {
+    Help,
+    /// A usage error (markup message).
+    Usage(String),
+}
+
+/// Index of the positional that takes the rest of the command line, if any.
+fn rest_index(spec: &Spec) -> Option<usize> {
+    spec.args.iter().position(|a| a.rest)
+}
+
+/// Whether `-h`/`--help` is among the arguments the parser would look at.
+fn asks_help(spec: &Spec, args: &[OsString]) -> bool {
+    let Some(rest_at) = rest_index(spec) else {
+        return args
+            .iter()
+            .take_while(|a| *a != "--")
+            .any(|a| a == "-h" || a == "--help");
     };
+    let mut count = 0;
+    let mut only_positionals = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if count == rest_at {
+            return false;
+        }
+        let Some(s) = arg.to_str() else {
+            count += 1;
+            continue;
+        };
+        if only_positionals || s == "-" || !s.starts_with('-') {
+            count += 1;
+        } else if s == "--" {
+            only_positionals = true;
+        } else if s == "-h" || s == "--help" {
+            return true;
+        } else if !s.contains('=') && spec.opts.iter().any(|o| o.value.is_some() && (o.long == s || o.short == Some(s))) {
+            it.next();
+        }
+    }
+    false
+}
+
+/// The result of parsing: flags, values, options from the config, positionals.
+type Parsed = (
+    HashSet<&'static str>,
+    HashMap<&'static str, Vec<String>>,
+    HashSet<&'static str>,
+    Vec<OsString>,
+);
+
+fn parse_with(
+    spec: &'static Spec,
+    args: Vec<OsString>,
+    defaults: config::Defaults,
+) -> Result<Parsed, Stop> {
     let find = |name: &str| {
         spec.opts
             .iter()
@@ -506,8 +588,18 @@ pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
     let mut positionals: Vec<OsString> = Vec::new();
     let mut unknown: Vec<String> = Vec::new();
     let mut only_positionals = false;
+    let rest_at = rest_index(spec);
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
+        if rest_at == Some(positionals.len()) {
+            // everything from here on belongs to the last positional, untouched;
+            // one `--` right before it is dropped
+            if arg != "--" {
+                positionals.push(arg);
+            }
+            positionals.extend(it.by_ref());
+            break;
+        }
         let Some(s) = arg.to_str() else {
             positionals.push(arg);
             continue;
@@ -521,7 +613,7 @@ pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
             continue;
         }
         if s == "-h" || s == "--help" {
-            std::process::exit(if print_help(spec) { 0 } else { 1 });
+            return Err(Stop::Help);
         }
         let (name, inline) = match s.split_once('=') {
             Some((n, v)) if find(n).is_some() => (n, Some(v)),
@@ -533,10 +625,11 @@ pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
         };
         let Some(_) = opt.value else {
             if let Some(v) = inline {
-                usage_error(
-                    spec,
-                    &format!("argument {}: ignored explicit argument '{}'", opt.label(), escape(v)),
-                );
+                return Err(Stop::Usage(format!(
+                    "argument {}: ignored explicit argument '{}'",
+                    opt.label(),
+                    escape(v)
+                )));
             }
             flags.insert(opt.long);
             continue;
@@ -545,19 +638,21 @@ pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
             Some(v) => v.to_string(),
             None => match it.next() {
                 Some(v) => v.to_string_lossy().into_owned(),
-                None => usage_error(spec, &format!("argument {}: expected one argument", opt.label())),
+                None => {
+                    return Err(Stop::Usage(format!(
+                        "argument {}: expected one argument",
+                        opt.label()
+                    )));
+                }
             },
         };
         if !opt.choices.is_empty() && !opt.choices.contains(&value.as_str()) {
-            usage_error(
-                spec,
-                &format!(
-                    "argument {}: invalid choice: '{}' (choose from {})",
-                    opt.label(),
-                    escape(&value),
-                    opt.choices.join(", ")
-                ),
-            );
+            return Err(Stop::Usage(format!(
+                "argument {}: invalid choice: '{}' (choose from {})",
+                opt.label(),
+                escape(&value),
+                opt.choices.join(", ")
+            )));
         }
         let list = values.entry(opt.long).or_default();
         let was_config = from_config.remove(opt.long);
@@ -569,7 +664,7 @@ pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
 
     #[cfg(windows)]
     {
-        positionals = positionals.into_iter().flat_map(expand).collect();
+        positionals = expand_positionals(spec, positionals, expand);
     }
 
     let missing: Vec<&str> = spec
@@ -580,10 +675,10 @@ pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
         .map(|(_, a)| a.name)
         .collect();
     if !missing.is_empty() {
-        usage_error(
-            spec,
-            &format!("the following arguments are required: {}", missing.join(", ")),
-        );
+        return Err(Stop::Usage(format!(
+            "the following arguments are required: {}",
+            missing.join(", ")
+        )));
     }
     if !spec.args.iter().any(|a| a.multiple) && positionals.len() > spec.args.len() {
         unknown.extend(
@@ -594,8 +689,28 @@ pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
     }
     if !unknown.is_empty() {
         let list: Vec<String> = unknown.iter().map(|u| escape(u)).collect();
-        usage_error(spec, &format!("unrecognized arguments: {}", list.join(" ")));
+        return Err(Stop::Usage(format!("unrecognized arguments: {}", list.join(" "))));
     }
+    Ok((flags, values, from_config, positionals))
+}
+
+/// Parses the arguments after the command name. Prints the help and exits
+/// itself, and exits with 2 on a usage error.
+pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
+    if args.is_empty() && spec.args.iter().any(|a| a.required) {
+        print_help(spec);
+        std::process::exit(1);
+    }
+    let defaults = if asks_help(spec, &args) {
+        config::Defaults::default()
+    } else {
+        config::load(spec).unwrap_or_else(|e| ui::fail(&e))
+    };
+    let (flags, values, from_config, positionals) = match parse_with(spec, args, defaults) {
+        Ok(p) => p,
+        Err(Stop::Help) => std::process::exit(if print_help(spec) { 0 } else { 1 }),
+        Err(Stop::Usage(msg)) => usage_error(spec, &msg),
+    };
     if !from_config.is_empty() {
         let labels = spec
             .opts
@@ -609,4 +724,110 @@ pub fn parse(spec: &'static Spec, args: Vec<OsString>) -> Matches {
         let _ = CONFIG_SOURCE.set((file, labels));
     }
     Matches { spec, flags, values, positionals, from_config }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static SPEC: Spec = Spec {
+        name: "t",
+        about: "t",
+        args: &[Arg::new("TIME", &[]), Arg::new("COMMAND", &[]).rest()],
+        opts: &[],
+        notes: &[],
+    };
+    static PLAIN: Spec = Spec {
+        name: "p",
+        about: "p",
+        args: &[Arg::new("INPUT", &[]).multiple()],
+        opts: &[Opt::val("-o", "--out", "OUT", &[])],
+        notes: &[],
+    };
+
+    fn os(v: &[&str]) -> Vec<OsString> {
+        v.iter().map(OsString::from).collect()
+    }
+    fn run(spec: &'static Spec, v: &[&str]) -> Result<Vec<String>, Stop> {
+        parse_with(spec, os(v), config::Defaults::default())
+            .map(|p| p.3.iter().map(|s| s.to_string_lossy().into_owned()).collect())
+    }
+
+    #[test]
+    fn rest_is_untouched() {
+        let got = run(&SPEC, &["12:00", "ls", "-la", "--help", "x=*.y", "--", "-h"]).unwrap();
+        assert_eq!(got, ["12:00", "ls", "-la", "--help", "x=*.y", "--", "-h"]);
+    }
+
+    #[test]
+    fn dash_dash_after_time_is_dropped_once() {
+        assert_eq!(run(&SPEC, &["12:00", "--", "cmd"]).unwrap(), ["12:00", "cmd"]);
+        assert_eq!(run(&SPEC, &["12:00", "--", "--", "x"]).unwrap(), ["12:00", "--", "x"]);
+        assert_eq!(run(&SPEC, &["12:00", "-h"]).unwrap(), ["12:00", "-h"]);
+    }
+
+    #[test]
+    fn help_and_missing() {
+        assert_eq!(run(&SPEC, &["-h"]), Err(Stop::Help));
+        assert_eq!(run(&SPEC, &["--help"]), Err(Stop::Help));
+        assert_eq!(run(&SPEC, &["-h", "12:00", "x"]), Err(Stop::Help));
+        assert!(matches!(run(&SPEC, &["12:00"]), Err(Stop::Usage(_))));
+        assert!(matches!(run(&SPEC, &["12:00", "--"]), Err(Stop::Usage(_))));
+        assert!(matches!(run(&SPEC, &["-x", "12:00", "c"]), Err(Stop::Usage(_))));
+    }
+
+    #[test]
+    fn asks_help_stops_at_the_rest() {
+        assert!(asks_help(&SPEC, &os(&["-h"])));
+        assert!(asks_help(&SPEC, &os(&["--help"])));
+        assert!(!asks_help(&SPEC, &os(&["12:00", "ls", "-h"])));
+        assert!(!asks_help(&SPEC, &os(&["12:00", "--help"])));
+        assert!(!asks_help(&SPEC, &os(&["12:00", "--", "-h"])));
+        assert!(!asks_help(&SPEC, &[]));
+    }
+
+    static TEXTS: Spec = Spec {
+        name: "x",
+        about: "x",
+        args: &[Arg::new("FROM", &[]).text(), Arg::new("TO", &[]).text(), Arg::new("FILE", &[]).multiple()],
+        opts: &[],
+        notes: &[],
+    };
+
+    #[test]
+    fn text_arguments_are_not_expanded() {
+        let star = |p: OsString| vec![p.clone(), p];
+        let got = |spec: &Spec, v: &[&str]| -> Vec<String> {
+            expand_positionals(spec, os(v), star).iter().map(|s| s.to_string_lossy().into_owned()).collect()
+        };
+        assert_eq!(got(&TEXTS, &["*", "[a]", "*.mkv", "b"]), ["*", "[a]", "*.mkv", "*.mkv", "b", "b"]);
+        // other commands: every positional is expanded, the rest argument is not
+        assert_eq!(got(&PLAIN, &["a"]), ["a", "a"]);
+        assert_eq!(got(&SPEC, &["12:00", "*"]), ["12:00", "12:00", "*"]);
+    }
+
+    #[test]
+    fn only_star_and_question_mark_are_wildcards() {
+        let m = |arg: &str, name: &str, case: bool| {
+            let pat = glob::Pattern::new(&wildcard_pattern(arg).unwrap()).unwrap();
+            pat.matches_with(name, glob::MatchOptions { case_sensitive: case, ..glob::MatchOptions::new() })
+        };
+        assert_eq!(wildcard_pattern("[a] b.mkv"), None);
+        assert!(m("[Group] Show*.mkv", "[Group] Show 01.mkv", false));
+        assert!(!m("[Group] Show*.mkv", "G Show 01.mkv", false));
+        assert!(m("*.mkv", "MOVIE.MKV", false));
+        assert!(!m("*.mkv", "MOVIE.MKV", true));
+        assert!(m("a[1]?.x", "a[1]b.x", false));
+        assert!(m("a]*", "a]z", false));
+    }
+
+    #[test]
+    fn other_commands_parse_as_before() {
+        assert_eq!(run(&PLAIN, &["a", "-o", "x", "b"]).unwrap(), ["a", "b"]);
+        assert_eq!(run(&PLAIN, &["a", "--", "-h"]).unwrap(), ["a", "-h"]);
+        assert_eq!(run(&PLAIN, &["a", "-h"]), Err(Stop::Help));
+        assert!(asks_help(&PLAIN, &os(&["-o", "-h"])));
+        assert!(!asks_help(&PLAIN, &os(&["a", "--", "-h"])));
+        assert!(matches!(run(&PLAIN, &["-z"]), Err(Stop::Usage(_))));
+    }
 }

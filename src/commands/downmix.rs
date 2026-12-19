@@ -38,7 +38,7 @@ pub static SPEC: cli::Spec = cli::Spec {
 };
 
 /// Channel names of ffmpeg's layout names.
-fn layout_channels(name: &str) -> Option<&'static [&'static str]> {
+pub(super) fn layout_channels(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
         "mono" => &["FC"],
         "stereo" => &["FL", "FR"],
@@ -120,7 +120,7 @@ fn pct(out_time_us: f64, duration: f64) -> u32 {
 
 /// Runs ffmpeg with `-progress pipe:1`, showing `label` and the percentage;
 /// returns the captured stderr.
-fn run_ffmpeg(ffmpeg: &Path, args: &[String], name: &str, label: &str, duration: f64) -> Result<String, String> {
+pub(super) fn run_ffmpeg(ffmpeg: &Path, args: &[String], name: &str, label: &str, duration: f64) -> Result<String, String> {
     let mut child = Command::new(ffmpeg)
         .args(["-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1"])
         .args(args)

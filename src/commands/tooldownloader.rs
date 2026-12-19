@@ -3,12 +3,12 @@ use crate::{cli, tooldl};
 
 pub static SPEC: cli::Spec = cli::Spec {
     name: "tooldownloader",
-    about: "download ffmpeg, sox and qaac64 next to pearl",
+    about: "download ffmpeg, sox and qaac next to pearl",
     args: &[cli::Arg::new(
         "TOOL",
         &[
             "tool(s) to download, [bold color(231)]ffmpeg[/bold color(231)] includes ffprobe",
-            "[underline magenta]options:[/underline magenta] [bold color(231)]ffmpeg[/bold color(231)] / [bold color(231)]sox[/bold color(231)] / [bold color(231)]qaac64[/bold color(231)] / [bold color(231)]all[/bold color(231)]",
+            "[underline magenta]options:[/underline magenta] [bold color(231)]ffmpeg[/bold color(231)] / [bold color(231)]sox[/bold color(231)] / [bold color(231)]qaac[/bold color(231)] / [bold color(231)]all[/bold color(231)]",
             "[bold color(231)]all[/bold color(231)] downloads every tool available for this platform",
         ],
     )
@@ -18,8 +18,8 @@ pub static SPEC: cli::Spec = cli::Spec {
         "[yellow]SOURCES[/yellow]:",
         "  [bold color(231)]ffmpeg[/bold color(231)]  ffmpeg and ffprobe: FFmpeg-Builds/FFmpeg-Builds on GitHub",
         "          (Windows, Linux), ffmpeg.martin-riedl.de (macOS)",
-        "  [bold color(231)]sox[/bold color(231)]     pcrlnd/sox-builds on GitHub",
-        "  [bold color(231)]qaac64[/bold color(231)]  nu774/qaac on GitHub; its QTfiles64 (Apple's CoreAudioToolbox)",
+        "  [bold color(231)]sox[/bold color(231)]     sox_ng (the maintained SoX fork): pcrlnd/sox-builds on GitHub",
+        "  [bold color(231)]qaac[/bold color(231)]    nu774/qaac on GitHub; its QTfiles64 (Apple's CoreAudioToolbox)",
         "          is extracted from the iTunes installer downloaded from apple.com",
         "          (about 200 MB, only the needed DLLs are kept, nothing is installed)",
         "          Windows and WSL only",

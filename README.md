@@ -30,9 +30,11 @@ The binary goes to `~/.local/share/pearl/pearl` on Linux and macOS (the installe
 | --- | --- |
 | audiostretch | stretch audio between frame rates with sox |
 | downmix | downmix to stereo with ffmpeg or Dolby coefficients |
+| towav | decode audio to WAV or W64 |
 | qaac | encode audio to stereo AAC with qaac |
 | getdialnorm | show where the dialnorm of AC-3/E-AC-3 changes |
 | getchannels | show where the channels of AC-3/E-AC-3 change |
+| spectrogram | draw the spectrogram of audio files with sox |
 
 **VIDEO**
 
@@ -42,6 +44,7 @@ The binary goes to `~/.local/share/pearl/pearl` on Linux and macOS (the installe
 | thumbnailgen | make a thumbnail sheet of a video |
 | imagegen | save evenly spaced screenshots of a video |
 | changematrix | change the color matrix of H.264 video without re-encoding |
+| settitle | set the title of MKV files |
 
 **SUBTITLES**
 
@@ -60,6 +63,12 @@ The binary goes to `~/.local/share/pearl/pearl` on Linux and macOS (the installe
 | img2ansi | convert images to block character art |
 | sfv | make an SFV of the video files in a folder |
 
+**DOWNLOAD**
+
+| Command | Description |
+| --- | --- |
+| fastgrab | download files over many connections |
+
 **UPLOAD**
 
 | Command | Description |
@@ -74,7 +83,12 @@ The binary goes to `~/.local/share/pearl/pearl` on Linux and macOS (the installe
 | --- | --- |
 | wslremount | remount Windows drive letters under /mnt in WSL |
 | winuptime | show how long Windows has been running (works in WSL) |
-| tooldownloader | download ffmpeg, sox and qaac64 next to pearl |
+| runat | run a command at a given time |
+| myip | show your public IP address and location |
+| isoextract | extract ISO images |
+| img2ico | make an icon (.ico) from an image with ImageMagick |
+| rename | replace text in file names |
+| tooldownloader | download ffmpeg, sox and qaac next to pearl |
 
 ## Config
 
@@ -112,4 +126,4 @@ dither = true
 
 Some commands need these tools. They are looked up in the `tools` folder next to the pearl binary first, then on PATH.
 
-`pearl tooldownloader all` downloads ffmpeg (with ffprobe), sox and qaac64 into that folder (`pearl tooldownloader ffmpeg` for just one, `-f` to download again even if up to date). ffmpeg and ffprobe are the latest stable GPL static builds (BtbN on Windows and Linux, martin-riedl.de on macOS), sox is from [pcrlnd/sox-builds](https://github.com/pcrlnd/sox-builds) and qaac64 is the latest release of [nu774/qaac](https://github.com/nu774/qaac). qaac64 is a Windows program, so it is only downloaded on Windows and in WSL (where `tools/qaac64.exe` runs through interop). Apple's CoreAudioToolbox DLLs (`tools/QTfiles64`) are not redistributable, so they are never bundled: pearl downloads Apple's iTunes installer on your machine (about 200 MB) and takes the DLLs out of it, the same files qaac's makeportable script copies.
+`pearl tooldownloader all` downloads ffmpeg (with ffprobe), sox and qaac into that folder (`pearl tooldownloader ffmpeg` for just one, `-f` to download again even if up to date). ffmpeg and ffprobe are the latest stable GPL static builds (BtbN on Windows and Linux, martin-riedl.de on macOS), sox is sox_ng, the maintained SoX fork, from the full builds of [pcrlnd/sox-builds](https://github.com/pcrlnd/sox-builds) and qaac is the latest release of [nu774/qaac](https://github.com/nu774/qaac). qaac is a Windows program, so it is only downloaded on Windows and in WSL (where `tools/qaac64.exe` runs through interop). Apple's CoreAudioToolbox DLLs (`tools/QTfiles64`) are not redistributable, so they are never bundled: pearl downloads Apple's iTunes installer on your machine (about 200 MB) and takes the DLLs out of it, the same files qaac's makeportable script copies.
