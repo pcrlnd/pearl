@@ -9,6 +9,7 @@ mod qaac;
 mod getdialnorm;
 mod getchannels;
 mod spectrogram;
+mod spectrocomp;
 mod createsample;
 mod thumbnailgen;
 mod imagegen;
@@ -88,6 +89,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: Group::Audio, spec: &getdialnorm::SPEC, run: getdialnorm::run },
     Command { group: Group::Audio, spec: &getchannels::SPEC, run: getchannels::run },
     Command { group: Group::Audio, spec: &spectrogram::SPEC, run: spectrogram::run },
+    Command { group: Group::Audio, spec: &spectrocomp::SPEC, run: spectrocomp::run },
     Command { group: Group::Video, spec: &createsample::SPEC, run: createsample::run },
     Command { group: Group::Video, spec: &dvdtomkv::SPEC, run: dvdtomkv::run },
     Command { group: Group::Video, spec: &thumbnailgen::SPEC, run: thumbnailgen::run },

@@ -268,7 +268,7 @@ main() {
                 *) die "unsupported architecture '$ARCH' (supported on macOS: arm64, x86-64)" ;;
             esac
             PLATFORM=macos
-            ASSET=pearl-macos
+            ASSET=pearl-macos.tar.gz
             ;;
         *) die "unsupported system '$OS' (this script supports Linux and macOS; on Windows use install.ps1)" ;;
     esac
@@ -312,6 +312,11 @@ main() {
 
     # ---- download and verify ----------------------------------------------
     info=$(asset_info "$ASSET")
+    if [ -z "$info" ] && [ "$ASSET" = pearl-macos.tar.gz ]; then
+        # releases up to 0.3.0 only have the raw binary
+        ASSET=pearl-macos
+        info=$(asset_info "$ASSET")
+    fi
     [ -n "$info" ] || die "release $TAG has no asset named '$E_BY$ASSET$E_0'"
     url=${info% *}
     want=${info##* }
@@ -323,10 +328,22 @@ main() {
     fi
     spin_tick
 
+    SRC="$TMP/$ASSET"
+    case "$ASSET" in
+        *.tar.gz)
+            mkdir "$TMP/unpack" || die "cannot create a temp folder"
+            tar -xzf "$TMP/$ASSET" -C "$TMP/unpack" pearl 2>/dev/null \
+                || tar -xzf "$TMP/$ASSET" -C "$TMP/unpack" ./pearl 2>/dev/null \
+                || die "cannot unpack $E_BY$ASSET$E_0"
+            [ -f "$TMP/unpack/pearl" ] || die "$E_BY$ASSET$E_0 has no pearl"
+            SRC="$TMP/unpack/pearl"
+            ;;
+    esac
+
     # ---- install -----------------------------------------------------------
     mkdir -p "$DIR" || die "cannot create $DIR"
     # copy next to the target, then rename: atomic, works while pearl is running
-    cp "$TMP/$ASSET" "$DIR/pearl.new" || die "cannot write to $DIR"
+    cp "$SRC" "$DIR/pearl.new" || die "cannot write to $DIR"
     chmod 755 "$DIR/pearl.new"
     mv -f "$DIR/pearl.new" "$DIR/pearl" || die "cannot write $DIR/pearl"
 

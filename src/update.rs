@@ -31,7 +31,7 @@ fn asset_name() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("pearl"),
         ("windows", "x86_64") => Some("pearl.exe"),
-        ("macos", "x86_64" | "aarch64") => Some("pearl-macos"),
+        ("macos", "x86_64" | "aarch64") => Some("pearl-macos.tar.gz"),
         _ => None,
     }
 }
@@ -455,6 +455,41 @@ fn download(agent: &ureq::Agent, asset: &Asset, dest: &Path) -> Result<(), Strin
     make_executable(dest).map_err(|e| format!("cannot write {}: {e}", dest.display()))
 }
 
+/// Biggest `pearl` accepted from an archive.
+const MAX_UNPACKED: u64 = 256 * 1024 * 1024;
+
+/// Unpacks the entry `pearl` (a regular file named `pearl` or `./pearl`) of the
+/// tar.gz `archive` to `dest`.
+fn unpack_pearl(archive: &Path, dest: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(archive)
+        .map_err(|e| format!("cannot read {}: {e}", archive.display()))?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let bad = |e: std::io::Error| format!("cannot unpack the archive: {e}");
+    for entry in tar.entries().map_err(bad)? {
+        let mut entry = entry.map_err(bad)?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let path = entry.path().map_err(bad)?;
+        if path != Path::new("pearl") && path != Path::new("./pearl") {
+            continue;
+        }
+        if entry.size() > MAX_UNPACKED {
+            return Err("the pearl in the archive is too big".into());
+        }
+        let write = |e: std::io::Error| format!("cannot write {}: {e}", dest.display());
+        let mut out = std::fs::File::create(dest).map_err(write)?;
+        // the declared size is checked above; the cap also bounds the copy itself
+        let copied = std::io::copy(&mut (&mut entry).take(MAX_UNPACKED + 1), &mut out).map_err(bad)?;
+        if copied > MAX_UNPACKED {
+            return Err("the pearl in the archive is too big".into());
+        }
+        out.flush().map_err(write)?;
+        return Ok(());
+    }
+    Err("the archive has no pearl".into())
+}
+
 /// Puts `new` in place of the running `exe`: the old one is renamed to `old`
 /// first and renamed back when the second rename fails.
 fn swap(exe: &Path, new: &Path, old: &Path) -> Result<(), String> {
@@ -510,7 +545,15 @@ fn update() -> Result<(), String> {
     }
     let new = dir.join(new_name());
     let guard = TempFile(new.clone());
-    download(&net::agent_long(), asset, &new)?;
+    if name.ends_with(".tar.gz") {
+        let archive = dir.join(".pearl-new.tar.gz");
+        let _archive_guard = TempFile(archive.clone());
+        download(&net::agent_long(), asset, &archive)?;
+        unpack_pearl(&archive, &new)?;
+        make_executable(&new).map_err(|e| format!("cannot write {}: {e}", new.display()))?;
+    } else {
+        download(&net::agent_long(), asset, &new)?;
+    }
     swap(&exe, &new, &dir.join(old_name()))?;
     std::mem::forget(guard);
     rprintln!("[bold green]updated pearl to {latest}[/bold green]");
@@ -533,6 +576,59 @@ mod tests {
 
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    /// A tar.gz in a fresh folder; entries are (path, content, is_dir).
+    fn make_archive(tag: &str, entries: &[(&str, &[u8], bool)]) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pearl-update-test-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("a.tar.gz");
+        let gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&archive).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut builder = tar::Builder::new(gz);
+        for (path, data, is_dir) in entries {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(0o755);
+            h.set_entry_type(if *is_dir { tar::EntryType::Directory } else { tar::EntryType::Regular });
+            // set_path rejects nothing here, but writes `./pearl` as given
+            h.as_old_mut().name[..path.len()].copy_from_slice(path.as_bytes());
+            h.set_cksum();
+            builder.append(&h, *data).unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+        (dir.clone(), archive)
+    }
+
+    #[test]
+    fn unpacks_pearl() {
+        for (tag, name) in [("plain", "pearl"), ("dot", "./pearl")] {
+            let (dir, archive) = make_archive(tag, &[("other", b"x", false), (name, b"binary", false)]);
+            let dest = dir.join("out");
+            unpack_pearl(&archive, &dest).unwrap();
+            assert_eq!(std::fs::read(&dest).unwrap(), b"binary");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn unpack_rejects_missing_pearl() {
+        let (dir, archive) = make_archive("none", &[("other", b"x", false), ("sub/pearl", b"x", false)]);
+        let err = unpack_pearl(&archive, &dir.join("out")).unwrap_err();
+        assert_eq!(err, "the archive has no pearl");
+        assert!(!dir.join("out").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unpack_rejects_directory_named_pearl() {
+        let (dir, archive) = make_archive("dir", &[("pearl/", b"", true)]);
+        let err = unpack_pearl(&archive, &dir.join("out")).unwrap_err();
+        assert_eq!(err, "the archive has no pearl");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

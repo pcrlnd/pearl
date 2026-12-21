@@ -37,6 +37,14 @@ impl Font {
         Some(Font { font, scale, dy: 0 })
     }
 
+    /// A font from ttf bytes that are not one of `FONTS`; `size` is the em size in pixels.
+    pub fn from_bytes(data: &'static [u8], size: f32) -> Option<Font> {
+        let font = FontRef::try_from_slice(data).ok()?;
+        let upem = font.units_per_em().unwrap_or(font.height_unscaled());
+        let scale = PxScale::from(size * font.height_unscaled() / upem);
+        Some(Font { font, scale, dy: 0 })
+    }
+
     /// A font for a 16x32 cell: FiraCode at 26 px, other modern fonts sized
     /// so that one advance is 16 px and shifted up when ascent + descent exceed the cell.
     pub fn for_cell(name: &str) -> Option<Font> {

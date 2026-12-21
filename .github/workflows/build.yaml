@@ -160,13 +160,21 @@ jobs:
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
 
+      # The universal binary is released as pearl-macos.tar.gz holding one file,
+      # `pearl`. Only the archive is uploaded: the Linux job also produces a file
+      # called `pearl`, and merge-multiple would let one overwrite the other.
+      # COPYFILE_DISABLE keeps AppleDouble (._pearl) entries out of the archive.
       - name: Create universal binary
         run: |
           mkdir out
-          lipo -create -output out/pearl-macos \
+          lipo -create -output out/pearl \
             target/aarch64-apple-darwin/release/pearl \
             target/x86_64-apple-darwin/release/pearl
-          lipo -info out/pearl-macos
+          lipo -info out/pearl
+          chmod 755 out/pearl
+          COPYFILE_DISABLE=1 tar -czf out/pearl-macos.tar.gz -C out pearl
+          rm out/pearl
+          tar -tvzf out/pearl-macos.tar.gz
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -263,6 +271,29 @@ jobs:
             echo "Created release $TAG"
           fi
           gh release upload "$TAG" dist/* --repo "$repo" --clobber
+
+      # Best effort: a failure only warns, the run stays green. Reads the secrets
+      # TG_TOKEN, TG_CH1 and TG_CH2; without TG_TOKEN the step does nothing.
+      - name: Posting release to Telegram
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CH1: ${{ secrets.TG_CH1 }}
+          TG_CH2: ${{ secrets.TG_CH2 }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.setup.outputs.version }}
+        run: |
+          if [ -z "$TG_TOKEN" ]; then
+            echo "TG_TOKEN is not set, not posting to Telegram"
+            exit 0
+          fi
+          # The build time is left out of the message when the start time is unknown.
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -q .run_started_at || true)
+          for chat in "$TG_CH1" "$TG_CH2"; do
+            [ -n "$chat" ] || continue
+            python3 .github/scripts/telegram.py --token "$TG_TOKEN" --chat "$chat" \
+              --version "$VERSION" --repo "$GITHUB_REPOSITORY" --started-at "$started" \
+              || echo "::warning::Posting the release to Telegram failed"
+          done
 
       - name: Delete build artifacts of this run
         env:

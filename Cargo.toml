@@ -1,6 +1,6 @@
 [package]
 name = "pearl"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "pcroland's encoding, audio and release lab toolkit"
 license = "MIT"
@@ -31,6 +31,7 @@ msi = "0.11"
 rpassword = "7.5"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 ctrlc = "3.5.4"
+realfft = "3.5"
 
 [build-dependencies]
 winresource = "0.1"

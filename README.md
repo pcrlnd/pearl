@@ -26,7 +26,7 @@ The binary goes to `~/.local/share/pearl/pearl` on Linux and macOS (the installe
 
 ```
 $ pearl
-pearl 0.3.0
+pearl 0.4.0
 
 USAGE: pearl [-h] [-v] [-u] [-gc] [-c] COMMAND [ARGS ...]
 
@@ -45,6 +45,7 @@ AUDIO:
   getdialnorm               show where the dialnorm of AC-3/E-AC-3 changes
   getchannels               show where the channels of AC-3/E-AC-3 change
   spectrogram               draw the spectrogram of audio files with sox
+  spectrocomp               compare two audio tracks on a spectrogram image
 
 VIDEO:
   createsample              cut a sample from a video
@@ -99,7 +100,7 @@ One table per command, named like the command (`[downmix]`, `[substoforced]`). T
 
 Precedence: command line > config > built-in default. `pearl COMMAND -h` shows the defaults that come from the config. Unknown tables, keys, wrong types and invalid choices are errors; values like times and numbers are checked by the command and the error says `(from config.toml)`.
 
-Not configurable (per-run options): `--output` FILE of nfopng, thumbnailgen, createsample, changematrix and sfv, `--output` DIR of dvdtomkv, chapterextract and isoextract, `--force` of dvdtomkv, dvmerge, dvcrop, isoextract, fastgrab, wslremount and tooldownloader, `--list` of dvdtomkv and isoextract, `--title` of dvdtomkv and settitle, `--all` and `--dry-run` of rename, `--path` of tooldownloader, `--reference`, `--folder` and `--delete` of substoforced, and `-h`. The `-o DIR` of utf8toansi, ansitoutf8 and imagegen can be set.
+Not configurable (per-run options): `--output` FILE of nfopng, thumbnailgen, createsample, changematrix and sfv, `--output` DIR of dvdtomkv, chapterextract and isoextract, `--force` of dvdtomkv, dvmerge, dvcrop, isoextract, fastgrab, wslremount and tooldownloader, `--list` of dvdtomkv and isoextract, `--title` of dvdtomkv and settitle, `--all` and `--dry-run` of rename, `--path` of tooldownloader, `--track1`, `--track2`, `--from-fps`, `--to-fps`, `--delay`, `--start`, `--end`, `--output` and `--force` of spectrocomp, `--reference`, `--folder` and `--delete` of substoforced, and `-h`. The `-o DIR` of utf8toansi, ansitoutf8 and imagegen can be set.
 
 ## External tools
 
@@ -112,6 +113,7 @@ Some commands need these tools. They are looked up in the `tools` folder next to
 | qaac | ffmpeg, ffprobe, qaac |
 | getdialnorm, getchannels | ffmpeg, ffprobe (not for raw AC-3/E-AC-3 files) |
 | spectrogram | ffmpeg, ffprobe, sox |
+| spectrocomp | ffmpeg, ffprobe |
 | createsample | mkvmerge, ffprobe (optional, checks the length) |
 | dvdtomkv | mkvmerge |
 | changematrix | ffmpeg, ffprobe, optionally mkvmerge, mkvextract, mkvpropedit |

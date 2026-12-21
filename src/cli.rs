@@ -512,7 +512,7 @@ fn expand_positionals(
 
 /// Why parsing stopped early.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub(crate) enum Stop {
     Help,
     /// A usage error (markup message).
     Usage(String),
@@ -556,14 +556,14 @@ fn asks_help(spec: &Spec, args: &[OsString]) -> bool {
 }
 
 /// The result of parsing: flags, values, options from the config, positionals.
-type Parsed = (
+pub(crate) type Parsed = (
     HashSet<&'static str>,
     HashMap<&'static str, Vec<String>>,
     HashSet<&'static str>,
     Vec<OsString>,
 );
 
-fn parse_with(
+pub(crate) fn parse_with(
     spec: &'static Spec,
     args: Vec<OsString>,
     defaults: config::Defaults,
